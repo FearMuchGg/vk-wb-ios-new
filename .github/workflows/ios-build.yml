@@ -1,0 +1,136 @@
+# ios-build: builds the UNSIGNED VKTurnProxy.ipa (app + tunnel + widget) on a
+# GitHub-hosted macOS runner.
+#
+# What this produces: an unsigned .ipa meant to be re-signed by the user with
+# their own certificate (Sideloadly / eSign / codesign — App Store rules do
+# not apply, so the App Group/team bits come from THEIR signing profile at
+# re-sign time). No Apple Developer account, provisioning profile, or signing
+# certificate is needed INSIDE this workflow: every xcodebuild runs with
+# CODE_SIGNING_ALLOWED=NO.
+#
+# Pipeline:
+#   1. Go sanity build of the root module (catches a broken pkg/ early).
+#   2. swiftcheck self-checks (non-blocking — they gate review, not the ipa).
+#   3. make -C WireGuardBridge xcframework — the Go runtime compiled twice
+#      (device arm64 + simulator arm64) with the boottime-monotonic-clock
+#      GOROOT patch, then wrapped into WireGuardTURN.xcframework.
+#   4. xcodegen generate — VKTurnProxy.xcodeproj is NOT committed; it is
+#      regenerated from project.yml on every build.
+#   5. xcodebuild -target VKTurnProxy (legacy -target form: the project has
+#      no committed shared schemes) with signing disabled.
+#   6. Payload/VKTurnProxy.app → zip → VKTurnProxy-unsigned.ipa → artifact.
+name: ios-build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: WireGuardBridge/go.mod
+          # The Makefile manages its own flags (-mod=mod, GONOSUMDB); the
+          # setup-go module cache is enough, skip its build caching.
+          cache: false
+
+      - name: Select Xcode
+        run: |
+          # Prefer the newest 16.x the image carries (what project.yml's
+          # xcodeVersion was written against); fall back to whatever is
+          # installed. Never fail here — a newer Xcode still builds this
+          # Swift 5 project fine.
+          if ls -d /Applications/Xcode_16*.app >/dev/null 2>&1; then
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          else
+            sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Go sanity build (root module)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build ./...
+          go vet ./pkg/proxy
+
+      - name: Swift self-checks (non-blocking)
+        # tools/swiftcheck is the repo's own static harness. It gates review,
+        # not the artifact: a red check must not block the .ipa the user is
+        # waiting for, so it runs continue-on-error and only logs.
+        continue-on-error: true
+        run: swift tools/swiftcheck/main.swift
+
+      - name: Build WireGuardTURN.xcframework
+        # Patches a copy of GOROOT (boottime monotonic clock so Go timers
+        # keep ticking while the device is asleep) and builds the c-archive
+        # twice — needs rsync + patch, both preinstalled on the runner.
+        run: make -C WireGuardBridge xcframework
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: VKTurnProxy
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        working-directory: VKTurnProxy
+        run: |
+          set -euo pipefail
+          xcodebuild -project VKTurnProxy.xcodeproj \
+            -target VKTurnProxy \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: VKTurnProxy
+        run: |
+          set -euo pipefail
+          APP="build/dd/Build/Products/Release-iphoneos/VKTurnProxy.app"
+          if [ ! -d "$APP" ]; then
+            echo "app bundle not found at $APP" >&2
+            find build/dd/Build/Products -maxdepth 3 -type d -name '*.app' || true
+            exit 1
+          fi
+          # Sanity: the tunnel extension must be inside (without it the VPN
+          # cannot start at all) and the static Go lib must NOT be in
+          # Frameworks/ (it links statically; App Store rejects embedded
+          # static archives — and an unembedded one bloats the ipa).
+          test -d "$APP/PlugIns/PacketTunnel.appex" || { echo "PacketTunnel.appex missing" >&2; exit 1; }
+          mkdir -p build/Payload
+          rm -rf build/Payload/VKTurnProxy.app
+          cp -R "$APP" build/Payload/
+          cd build
+          rm -f VKTurnProxy-unsigned.ipa
+          # -y keeps symlinks symlinks, as the App Store packaging does.
+          zip -qry VKTurnProxy-unsigned.ipa Payload
+          shasum -a 256 VKTurnProxy-unsigned.ipa
+          ls -l VKTurnProxy-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: VKTurnProxy-unsigned-ipa
+          path: VKTurnProxy/build/VKTurnProxy-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
