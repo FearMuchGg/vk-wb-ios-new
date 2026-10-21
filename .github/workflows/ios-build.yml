@@ -75,8 +75,13 @@ jobs:
         # tools/swiftcheck is the repo's own static harness. It gates review,
         # not the artifact: a red check must not block the .ipa the user is
         # waiting for, so it runs continue-on-error and only logs.
+        #
+        # Run it THROUGH run.sh, never as `swift main.swift`: main.swift is only
+        # one of ~28 inputs and expects the others to be compiled alongside it,
+        # so interpreting it alone reports every type as "cannot find in scope".
+        # The file list lives in run.sh and nowhere else.
         continue-on-error: true
-        run: swift tools/swiftcheck/main.swift
+        run: bash tools/swiftcheck/run.sh
 
       - name: Build WireGuardTURN.xcframework
         # Patches a copy of GOROOT (boottime monotonic clock so Go timers
