@@ -228,7 +228,15 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     // non-empty value it stops the tunnel with a clear error
     // (cancelTunnelWithError) — the app surfaces the reason via the App Group
     // key + stats auth_error.
-    private func startAuthErrorWatchdog(wb: Bool) {
+    //
+    // Which key and which wording belong to the provider's mode, not to the
+    // call: the watchdog owns ONE timer (the slots' swapWatchdog), so a
+    // parameter here would let a second caller start it for the other mode
+    // while the first is live. `authErrorIsWB` is set once per startTunnel.
+    private var authErrorIsWB = false
+
+    private func startAuthErrorWatchdog() {
+        let wb = self.authErrorIsWB
         let key = wb ? Self.wbAuthErrorKey : Self.authErrorKey
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 20, repeating: 20)
@@ -562,7 +570,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             case 1:
                 self.logMsg("waitReady: ready")
                 if useCookieAuth || useWBAuth {
-                    self.startAuthErrorWatchdog(wb: useWBAuth)
+                    self.authErrorIsWB = useWBAuth
+                    self.startAuthErrorWatchdog()
                 }
             case 0:
                 self.failStart(backend, at: "waitReady", line: "waitReady: timeout after 120s — aborting",

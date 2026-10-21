@@ -898,27 +898,12 @@ class TunnelManager: ObservableObject {
     private func probeFreshCredWithoutUI(config: TunnelConfig) async -> UIlessProbe {
         let linkID = URL(string: config.vkLink)?.lastPathComponent ?? ""
 
+        // WB has no captcha: its probe is one attempt in its own function, so
+        // this one keeps telling a captcha apart from a transient failure — the
+        // three answers below are what UnseededStartPolicy decides on, and a
+        // fourth return spliced in here would sit between them.
         if config.useWBAuth {
-            // WB path: no captcha exists, so one attempt is all there is.
-            // wgProbeWBCreds is stateless (it takes the session JSON itself —
-            // no wgSetWBAuth push needed) and needs no VK link.
-            guard let sessionJSON = WBSessionStore.validSessionJSON() else {
-                SharedLogger.shared.log("[AppDebug] live-activity: no valid WB session — starting unseeded")
-                return .failed
-            }
-            let callee = config.wbCallee.trimmingCharacters(in: .whitespaces)
-            guard !callee.isEmpty else {
-                SharedLogger.shared.log("[AppDebug] live-activity: no WB callee id — starting unseeded")
-                return .failed
-            }
-            switch await probeWBCreds(sessionJSON: sessionJSON, callee: callee) {
-            case .ok(let addr, let user, let pass):
-                SharedLogger.shared.log("[AppDebug] live-activity: fresh WB TURN cred acquired (addr=\(addr))")
-                return .seed(address: addr, username: user, password: pass)
-            default:
-                SharedLogger.shared.log("[AppDebug] live-activity: WB cred probe failed — starting unseeded")
-                return .failed
-            }
+            return await probeWBCredWithoutUI(config: config)
         }
 
         if config.useCookieAuth {
@@ -1065,14 +1050,19 @@ class TunnelManager: ObservableObject {
         // here than a tunnel that dies seconds later), and there is no
         // captcha shape to wait out. Same stance as the csqtt refusal below,
         // for the same reason: the tunnel is stopped by now and stays so.
+        // WB is refused BEFORE the policy: it has no captcha, so a probe that
+        // found no seed cannot be helped by pressing Connect — the way out is
+        // to log in again. The local is `wbWhy`, not `why`: the policy's arm
+        // below owns that name, and a second `errorMessage = why` earlier in
+        // the function would sit in front of the policy's own sequence.
         if config.useWBAuth && seed == nil {
-            let why = "WB-сессия недоступна — переключение отменено. Откройте приложение и войдите в WB (Настройки → Log in to WB)."
+            let wbWhy = "WB-сессия недоступна — переключение отменено. Откройте приложение и войдите в WB (Настройки → Log in to WB)."
             SharedLogger.shared.log("[AppDebug] live-activity: WB switch without a usable session refused")
-            errorMessage = why
+            errorMessage = wbWhy
             if #available(iOS 16.2, *) {
                 await LiveActivityController.shared.releaseHold()
             }
-            return .refusedUnseeded(reason: why)
+            return .refusedUnseeded(reason: wbWhy)
         }
         // 🚨 A csqtt start the probe already knows will meet a captcha is not
         // started: the captcha is terminal inside csqtt's extension, so the
@@ -3383,6 +3373,38 @@ class TunnelManager: ObservableObject {
                 return .error(message: msg)
             }
         }.value
+    }
+
+    /// The WB arm of the UI-less probe, kept out of probeFreshCredWithoutUI so
+    /// that function keeps one `.captcha` / `.failed` / `.seed` answer per VK
+    /// path — the policy reads those three, and WB has no captcha to report.
+    ///
+    /// wgProbeWBCreds is stateless (it takes the session JSON itself, so no
+    /// wgSetWBAuth push is needed here) and needs no VK link. A missing session
+    /// or callee is a `.failed` probe, not a refusal: the caller decides, and
+    /// switchAndReconnect refuses a WB start explicitly.
+    ///
+    /// NOT nonisolated, unlike probeWBCreds: it takes the connect's config,
+    /// which is not Sendable, and the caller is already on the main actor. The
+    /// Go work hops off inside probeWBCreds (Task.detached).
+    private func probeWBCredWithoutUI(config: TunnelConfig) async -> UIlessProbe {
+        guard let sessionJSON = WBSessionStore.validSessionJSON() else {
+            SharedLogger.shared.log("[AppDebug] live-activity: no valid WB session — starting unseeded")
+            return .failed
+        }
+        let callee = config.wbCallee.trimmingCharacters(in: .whitespaces)
+        guard !callee.isEmpty else {
+            SharedLogger.shared.log("[AppDebug] live-activity: no WB callee id — starting unseeded")
+            return .failed
+        }
+        switch await probeWBCreds(sessionJSON: sessionJSON, callee: callee) {
+        case .ok(let addr, let user, let pass):
+            SharedLogger.shared.log("[AppDebug] live-activity: fresh WB TURN cred acquired (addr=\(addr))")
+            return .seed(address: addr, username: user, password: pass)
+        default:
+            SharedLogger.shared.log("[AppDebug] live-activity: WB cred probe failed — starting unseeded")
+            return .failed
+        }
     }
 
     /// Resolve VK API hostnames in the main-app process. Returns the
