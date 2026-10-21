@@ -504,11 +504,17 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let wbCallee = (config["wb_callee"] as? String) ?? ""
         if useWBAuth {
             if let sessionJSON = WBSessionStore.validSessionJSON() {
+                // wgSetWBAuth returns a malloc'd C string ("" on success, the
+                // failure reason otherwise) — same contract as wgProbeWBCreds,
+                // so it must be freed here. Bridging hands us an OPTIONAL
+                // pointer, hence the guard before String(cString:).
                 var wbPushError: String = ""
                 sessionJSON.withCString { sptr in
                     wbCallee.withCString { cptr in
-                        let err = wgSetWBAuth(1, sptr, cptr)
-                        if err != nil { wbPushError = String(cString: err) }
+                        if let err = wgSetWBAuth(1, sptr, cptr) {
+                            wbPushError = String(cString: err)
+                            free(UnsafeMutableRawPointer(mutating: err))
+                        }
                     }
                 }
                 if wbPushError.isEmpty {
@@ -520,9 +526,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 logMsg("WBAuth: enabled but no valid session in Keychain — bootstrap will fail (re-login needed)")
             }
         } else {
+            // Force WB mode off: the extension process can be reused between
+            // connect attempts (VK mode after a WB attempt), and the Go-side
+            // state is process-global. The returned string is ignored — an
+            // enabled=0 call cannot fail — but it is still malloc'd and owned
+            // by us.
             "".withCString { sptr in
                 "".withCString { cptr in
-                    wgSetWBAuth(0, sptr, cptr)
+                    if let ignored = wgSetWBAuth(0, sptr, cptr) {
+                        free(UnsafeMutableRawPointer(mutating: ignored))
+                    }
                 }
             }
         }
