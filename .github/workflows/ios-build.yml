@@ -23,9 +23,12 @@ name: ios-build
 
 on:
   push:
-    branches: [main]
+    # Both names on purpose: GitHub still creates master by default in some
+    # setups, and a workflow that only listens on main would silently never
+    # run for a repo whose default branch is master.
+    branches: [main, master]
   pull_request:
-    branches: [main]
+    branches: [main, master]
   workflow_dispatch: {}
 
 permissions:
@@ -92,11 +95,19 @@ jobs:
         working-directory: VKTurnProxy
         run: |
           set -euo pipefail
+          # NOTE: -derivedDataPath is only accepted together with -scheme (or
+          # -testProductsPath/-xctestrun); this project is built by -target
+          # because xcodegen does not emit shared schemes, and passing both
+          # fails with "The flag -scheme, -testProductsPath, or -xctestrun is
+          # required when specifying -derivedDataPath" (exit 64).
+          # SYMROOT/OBJROOT are plain build settings that work with -target and
+          # keep the output tree predictable for the packaging step below.
           xcodebuild -project VKTurnProxy.xcodeproj \
             -target VKTurnProxy \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/dd \
+            SYMROOT="$PWD/build/sym" \
+            OBJROOT="$PWD/build/obj" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -106,10 +117,10 @@ jobs:
         working-directory: VKTurnProxy
         run: |
           set -euo pipefail
-          APP="build/dd/Build/Products/Release-iphoneos/VKTurnProxy.app"
+          APP="build/sym/Release-iphoneos/VKTurnProxy.app"
           if [ ! -d "$APP" ]; then
             echo "app bundle not found at $APP" >&2
-            find build/dd/Build/Products -maxdepth 3 -type d -name '*.app' || true
+            find build -maxdepth 4 -type d -name '*.app' || true
             exit 1
           fi
           # Sanity: the tunnel extension must be inside (without it the VPN
