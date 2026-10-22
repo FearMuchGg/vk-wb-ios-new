@@ -16,15 +16,19 @@ enum VKAuthResult {
 /// (burner) VK account manually; any 2FA "just works" because this is a real
 /// browser session. We watch the webview's own cookie store for the logged-in
 /// pair — `remixsid` (.vk.com session) + `p` (.login.vk.com auth token) — and,
-/// once BOTH appear, build the Cookie header + the pair's expiry and hand them
-/// back via `onResult`. VK's auth cookies are HttpOnly, so they're only visible
-/// through WKHTTPCookieStore.getAllCookies() (NOT document.cookie) — harvesting
-/// happens here in Swift, not via injected JS.
+/// once BOTH appear AND the webview has left the VK ID flow, build the Cookie
+/// header + the pair's expiry and hand them back via `onResult`. The "and"
+/// matters: VK ID issues the pair as soon as it accepts the SMS code, and for
+/// a fresh number the flow then STILL shows the "enter your name" registration
+/// step — harvesting on cookie presence alone closed the sheet
+/// mid-registration (user-caught 2026-10-22). VK's auth cookies are HttpOnly,
+/// so they're only visible through WKHTTPCookieStore.getAllCookies() (NOT
+/// document.cookie) — harvesting happens here in Swift, not via injected JS.
 struct VKAuthWebView: View {
     let onResult: (VKAuthResult) -> Void
 
     @State private var harvested = false
-    @State private var statusText = "Войдите в аккаунт VK (можно burner). 2FA поддерживается."
+    @State private var statusText = "Войдите в аккаунт VK (можно burner). 2FA поддерживается. Если VK попросит имя — заполните его: окно закроется само."
 
     var body: some View {
         VStack(spacing: 0) {
@@ -103,8 +107,10 @@ struct VKAuthWKWebView: UIViewRepresentable {
         }
 
         func startPolling() {
-            // The pair appears only after the full login (and any 2FA)
-            // completes; poll the cookie store until it does.
+            // The pair is issued as soon as VK ID accepts the SMS code —
+            // possibly BEFORE the flow is really over (the registration step
+            // for a fresh number) — so tryHarvest pairs cookie completeness
+            // with the left-the-VK-ID-flow gate and polls until BOTH hold.
             timer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
                 self?.tryHarvest()
             }
@@ -119,8 +125,25 @@ struct VKAuthWKWebView: UIViewRepresentable {
             tryHarvest()
         }
 
+        // MARK: - Login-complete gate
+
+        /// Hosts of the VK ID login/registration flow itself. The remixsid+p
+        /// pair is issued as soon as VK accepts the SMS code — for a fresh
+        /// number BEFORE the follow-up "enter your name" registration step —
+        /// so the harvest is gated on the webview having LEFT this flow: VK ID
+        /// redirects back to the site (vk.ru / m.vk.ru / vk.com) once login
+        /// really completes. Unknown/new flow hosts degrade to the old
+        /// cookie-only behaviour, never to a hang.
+        private static let flowHosts: Set<String> = [
+            "id.vk.ru", "login.vk.ru", "oauth.vk.ru", "vkid.vk.ru",
+            "id.vk.com", "login.vk.com", "oauth.vk.com", "vkid.vk.com",
+        ]
+
         private func tryHarvest() {
             guard !done, let store = webView?.configuration.websiteDataStore.httpCookieStore else { return }
+            // Read the URL on the calling (main) thread — the getAllCookies
+            // completion carries no main-thread guarantee.
+            let currentURL = webView?.url
             store.getAllCookies { [weak self] cookies in
                 guard let self = self, !self.done else { return }
                 // Need BOTH remixsid (.vk.com session) and p (.login.vk.com).
@@ -135,6 +158,15 @@ struct VKAuthWKWebView: UIViewRepresentable {
                 }
                 guard let r = remixsid, let pp = p else {
                     self.onStatus("Ожидаю завершения входа…")
+                    return
+                }
+                if let host = currentURL?.host?.lowercased(), Self.flowHosts.contains(host) {
+                    // The pair exists but the VK ID flow is still on screen —
+                    // e.g. the "enter your name" registration step for a fresh
+                    // number. Keep the sheet open until VK ID redirects back to
+                    // the site; harvesting NOW would close the window
+                    // mid-registration (user-caught 2026-10-22).
+                    self.onStatus("Почти готово — завершите вход или регистрацию (имя и т.д.). Окно закроется автоматически.")
                     return
                 }
                 self.done = true

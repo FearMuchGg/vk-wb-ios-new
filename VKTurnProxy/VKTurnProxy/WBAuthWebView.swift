@@ -15,15 +15,19 @@ enum WBAuthResult {
 /// (see pkg/proxy/creds_wb.go + WBSessionStore). The WB shape of
 /// VKAuthWebView: the user signs in with a phone number + SMS code manually
 /// on chat.wb.ru; we watch the webview's own cookie store for the three
-/// session cookies and, once ALL appear, hand them back via `onResult`.
-/// `wbid-sdk-validation-key` is HttpOnly, so it is only visible through
-/// WKHTTPCookieStore.getAllCookies() (NOT document.cookie) — harvesting
-/// happens here in Swift, not via injected JS.
+/// session cookies and hand them back via `onResult` — but ONLY once the WB
+/// ID flow has redirected back to chat.wb.ru. The "only once" matters: WB ID
+/// issues the cookies right after the SMS code is accepted, and for a fresh
+/// number the flow then STILL shows the "enter your name" profile step —
+/// harvesting on cookie presence alone closed the sheet mid-registration
+/// (user-caught 2026-10-22). `wbid-sdk-validation-key` is HttpOnly, so it is
+/// only visible through WKHTTPCookieStore.getAllCookies() (NOT
+/// document.cookie) — harvesting happens here in Swift, not via injected JS.
 struct WBAuthWebView: View {
     let onResult: (WBAuthResult) -> Void
 
     @State private var harvested = false
-    @State private var statusText = "Войдите в WB по номеру телефона (код придёт в СМС)."
+    @State private var statusText = "Войдите в WB по номеру телефона (код придёт в СМС). Если WB попросит имя — заполните его: окно закроется само."
 
     var body: some View {
         VStack(spacing: 0) {
@@ -107,8 +111,10 @@ struct WBAuthWKWebView: UIViewRepresentable {
         }
 
         func startPolling() {
-            // The trio appears only after the full login (phone + SMS)
-            // completes; poll the cookie store until it does.
+            // The trio is issued as soon as WB ID accepts the SMS code —
+            // possibly BEFORE the flow is really over (the profile step for a
+            // fresh number) — so tryHarvest pairs cookie completeness with the
+            // back-on-chat.wb.ru gate and polls until BOTH hold.
             timer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
                 self?.tryHarvest()
             }
@@ -123,8 +129,28 @@ struct WBAuthWKWebView: UIViewRepresentable {
             tryHarvest()
         }
 
+        // MARK: - Login-complete gate
+
+        /// The host the login flow must land back on. The webview OPENS on
+        /// chat.wb.ru, which bounces an unauthenticated session into the WB ID
+        /// flow — and WB ID sends the user BACK to chat.wb.ru once the whole
+        /// flow (phone + SMS code +, for a fresh number, the "enter your name"
+        /// profile step) is complete. Only that return is a harvest signal:
+        /// earlier, cookie presence says "a session exists", not "the login is
+        /// finished" — the cookies are issued right after the SMS code, while
+        /// the profile step is still on screen (user-caught 2026-10-22).
+        private static let destinationHost = "chat.wb.ru"
+
+        private static func isBackOnDestination(_ url: URL?) -> Bool {
+            guard let host = url?.host?.lowercased() else { return false }
+            return host == destinationHost || host.hasSuffix("." + destinationHost)
+        }
+
         private func tryHarvest() {
             guard !done, let store = webView?.configuration.websiteDataStore.httpCookieStore else { return }
+            // Read the URL on the calling (main) thread — the getAllCookies
+            // completion carries no main-thread guarantee.
+            let currentURL = webView?.url
             store.getAllCookies { [weak self] cookies in
                 guard let self = self, !self.done else { return }
                 // Need ALL THREE: the access-token JWT, the httpOnly validation
@@ -143,6 +169,15 @@ struct WBAuthWKWebView: UIViewRepresentable {
                       let vkey = validationKey?.value,
                       let device = deviceID?.value else {
                     self.onStatus("Ожидаю завершения входа…")
+                    return
+                }
+                guard Self.isBackOnDestination(currentURL) else {
+                    // Cookies exist but the WB ID flow is still on screen —
+                    // e.g. the "enter your name" profile step for a fresh
+                    // number. Keep the sheet open until WB redirects back to
+                    // chat.wb.ru; harvesting NOW would close the window
+                    // mid-registration (user-caught 2026-10-22).
+                    self.onStatus("Почти готово — завершите оставшиеся шаги входа (например, имя профиля). Окно закроется автоматически.")
                     return
                 }
                 // Expiry = the JWT's `exp` claim (~30 days) — that is what the
