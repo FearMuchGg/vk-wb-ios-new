@@ -151,7 +151,13 @@ func (c *Client) post(ctx context.Context, method string, body any, out any) err
 	req.Header.Set("Origin", "https://chat.wb.ru")
 	req.Header.Set("Referer", "https://chat.wb.ru/")
 	req.Header.Set("User-Agent", c.UserAgent)
-	cookie := "wbid-sdk-validation-key=" + c.Session.ValidationKey
+	// The browser sends ALL of its chat.wb.ru cookies on every API call —
+	// including the access-token JWT itself — while the Authorization: Bearer
+	// header is what the docs describe. Middleware may also read the token
+	// from the wbid-sdk-access-token cookie; omitting it looks to the server
+	// exactly like a broken session (401), so mirror the browser's shape.
+	cookie := "wbid-sdk-access-token=" + c.Session.AccessToken +
+		"; wbid-sdk-validation-key=" + c.Session.ValidationKey
 	if c.Session.DeviceID != "" {
 		cookie += "; device_id=" + c.Session.DeviceID
 	}

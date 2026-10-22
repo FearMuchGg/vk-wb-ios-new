@@ -617,7 +617,16 @@ class TunnelManager: ObservableObject {
                         SharedLogger.shared.log("[AppDebug] WBAuth: TURN creds minted via WB (addr=\(addr))")
                     case .cookieRejected(let msg):
                         SharedLogger.shared.log("[AppDebug] WBAuth: session rejected by chat.wb.ru — aborting (\(msg))")
-                        errorMessage = "WB перестал принимать сохранённую сессию. Войдите заново (Настройки → Log in to WB)."
+                        // Surface the server's own reason (e.g. 401 "Token
+                        // validation failed", code 16): a bare "log in again"
+                        // hid WHY the session was refused and cost a debugging
+                        // round-trip (2026-10-22 — a session harvested
+                        // mid-registration was superseded server-side while
+                        // looking locally valid).
+                        let reason = msg
+                            .replacingOccurrences(of: "wb session rejected (re-login to chat.wb.ru required): ", with: "")
+                            .replacingOccurrences(of: "wb api: HTTP 401: ", with: "")
+                        errorMessage = "WB отверг сохранённую сессию: \(reason.prefix(160)). Удалите её в Настройках → WB account auth → Delete saved WB session и войдите заново."
                         return
                     case .error(let msg):
                         SharedLogger.shared.log("[AppDebug] WBAuth: probe error: \(msg)")

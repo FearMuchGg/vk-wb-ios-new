@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Security
 
 /// WBSessionStore — Keychain-backed storage for the logged-in WB (Wildberries
@@ -150,6 +151,24 @@ enum WBSessionStore {
     static func jwtExpiry(_ jwt: String) -> Date? {
         guard let p = jwtPayload(jwt), let exp = p["exp"] as? Double else { return nil }
         return Date(timeIntervalSince1970: exp)
+    }
+
+    /// True when sha256(validationKey) equals the access-token JWT's
+    /// `validation_key` claim — the Swift mirror of the Go-side check
+    /// (wbcreds.Session.Check, pkg/wbcreds), with the same semantics: a token
+    /// without the claim passes (the server treats it the same way), a token
+    /// that is not a JWT fails. The WBAuthWebView harvest uses it to keep a
+    /// mid-rotation mix (an access token from one WB ID generation with a
+    /// validation key from another) out of the Keychain — such a pair looks
+    /// locally consistent but the API answers 401 to exactly that
+    /// (user-caught 2026-10-22).
+    static func validationKeyMatches(token: String, key: String) -> Bool {
+        guard let claims = jwtPayload(token) else { return false }
+        guard let want = claims["validation_key"] as? String else { return true }
+        if want.isEmpty { return true }
+        let sum = SHA256.hash(data: Data(key.utf8))
+        let hex = sum.map { String(format: "%02x", $0) }.joined()
+        return want.lowercased() == hex
     }
 
     /// The numeric WB user id from the JWT's `user` claim — Settings shows it

@@ -102,6 +102,13 @@ struct WBAuthWKWebView: UIViewRepresentable {
         weak var webView: WKWebView?
         private var timer: Timer?
         private var done = false
+        // Fingerprint (lengths + the token's exp; no secret material) of the
+        // trio seen on the previous poll: the harvest only fires once the
+        // values survive one more tick unchanged — the WB ID SDK re-issues
+        // cookies right after the landing on chat.wb.ru, and a harvest taken
+        // between two re-issues would save a pair the server already
+        // superseded (401 at the first mint; user-caught 2026-10-22).
+        private var lastHarvestStamp: String?
 
         init(onHarvested: @escaping (_ accessToken: String, _ validationKey: String,
                                      _ deviceID: String, _ expiry: Date) -> Void,
@@ -153,21 +160,27 @@ struct WBAuthWKWebView: UIViewRepresentable {
             let currentURL = webView?.url
             store.getAllCookies { [weak self] cookies in
                 guard let self = self, !self.done else { return }
-                // Need ALL THREE: the access-token JWT, the httpOnly validation
-                // key, and the device id — on any *.wb.ru domain.
-                var accessToken: HTTPCookie?
-                var validationKey: HTTPCookie?
-                var deviceID: HTTPCookie?
+                // Collect EVERY candidate of each name on any *.wb.ru domain:
+                // the WB ID flow can set the same cookie more than once (per
+                // domain and per generation), and a naive "last one wins" per
+                // name can save an access token from one generation with a
+                // validation key from another — locally consistent-looking,
+                // but the API answers 401 to exactly that (user-caught
+                // 2026-10-22).
+                var tokens: [String] = []
+                var vkeys: [String] = []
+                var device: String?
                 for c in cookies {
                     let domain = c.domain.hasPrefix(".") ? c.domain : "." + c.domain
-                    guard domain.hasSuffix(".wb.ru") else { continue }
-                    if c.name == "wbid-sdk-access-token", !c.value.isEmpty { accessToken = c }
-                    if c.name == "wbid-sdk-validation-key", !c.value.isEmpty { validationKey = c }
-                    if c.name == "device_id", !c.value.isEmpty { deviceID = c }
+                    guard domain.hasSuffix(".wb.ru"), !c.value.isEmpty else { continue }
+                    switch c.name {
+                    case "wbid-sdk-access-token":   tokens.append(c.value)
+                    case "wbid-sdk-validation-key": vkeys.append(c.value)
+                    case "device_id":               device = c.value
+                    default: break
+                    }
                 }
-                guard let token = accessToken?.value,
-                      let vkey = validationKey?.value,
-                      let device = deviceID?.value else {
+                guard let device = device, !tokens.isEmpty, !vkeys.isEmpty else {
                     self.onStatus("Ожидаю завершения входа…")
                     return
                 }
@@ -180,19 +193,49 @@ struct WBAuthWKWebView: UIViewRepresentable {
                     self.onStatus("Почти готово — завершите оставшиеся шаги входа (например, имя профиля). Окно закроется автоматически.")
                     return
                 }
+                // Pick a CONSISTENT token+key pair: sha256(key) must equal the
+                // token's `validation_key` claim — the same check the Go side
+                // runs before every mint (wbcreds.Session.Check). Among the
+                // consistent pairs prefer the longest-lived token (the newest
+                // generation WB ID issued).
+                var token: String?
+                var vkey: String?
+                var tokenExp: Date?
+                for t in tokens {
+                    for k in vkeys where WBSessionStore.validationKeyMatches(token: t, key: k) {
+                        let exp = WBSessionStore.jwtExpiry(t) ?? .distantPast
+                        if tokenExp == nil || exp > tokenExp! {
+                            token = t
+                            vkey = k
+                            tokenExp = exp
+                        }
+                    }
+                }
+                guard let token = token, let vkey = vkey else {
+                    // A token and a key both exist, but no pair matches: the
+                    // WB ID SDK is mid-rotation. Keep polling — saving now
+                    // would store a pair the server has already superseded.
+                    self.onStatus("Сессия ещё устанавливается…")
+                    return
+                }
+                // Stability: the chosen values must survive one more poll
+                // unchanged (see lastHarvestStamp). Lengths + the token's exp
+                // tell generations apart and leak no secret material.
+                let stamp = "\(token.count)/\(tokenExp?.timeIntervalSince1970 ?? 0)|\(vkey.count)|\(device.count)"
+                if stamp != self.lastHarvestStamp {
+                    self.lastHarvestStamp = stamp
+                    self.onStatus("Проверяю сессию…")
+                    return
+                }
                 // Expiry = the JWT's `exp` claim (~30 days) — that is what the
-                // mint actually enforces server-side. Fall back to the earliest
-                // cookie expiry, then to +30 days, if the token is not a
-                // parseable JWT (defensive; it always is in practice).
-                let fallback = Date().addingTimeInterval(30 * 24 * 3600)
-                let cookieExpiry = [accessToken?.expiresDate ?? fallback,
-                                    validationKey?.expiresDate ?? fallback,
-                                    deviceID?.expiresDate ?? fallback].min() ?? fallback
-                let expiry = WBSessionStore.jwtExpiry(token) ?? min(cookieExpiry, fallback)
+                // mint actually enforces server-side. +30 days when the token
+                // carries no exp (defensive; it always does).
+                let expiry = tokenExp ?? Date().addingTimeInterval(30 * 24 * 3600)
                 self.done = true
                 self.stopPolling()
                 var who = ""
                 if let uid = WBSessionStore.jwtUserID(token) { who = " (id \(uid))" }
+                SharedLogger.shared.log("[wb-auth] session harvested: token \(token.count)c, vkey \(vkey.count)c, device \(device.count)c, pair verified, exp \(expiry)")
                 self.onStatus("Вход выполнен ✓\(who)")
                 DispatchQueue.main.async { self.onHarvested(token, vkey, device, expiry) }
             }
