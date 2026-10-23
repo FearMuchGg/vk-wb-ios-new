@@ -1,10 +1,19 @@
-<img src="icon.png" alt="WKB TURN" width="96" align="left" hspace="12" vspace="4">
+<table>
+<tr>
+<td width="120">
+
+<img src="icon.png" width="96">
+
+</td>
+<td>
 
 # WKB TURN
 
-<br clear="left">
+</td>
+</tr>
+</table>
 
-<hr>
+---
 
 Приложение для iOS, разработанное в исследовательских и образовательных целях, которое реализует туннель (VPN) между клиентским устройством и сервером. 
 
