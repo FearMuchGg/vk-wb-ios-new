@@ -615,6 +615,17 @@ class TunnelManager: ObservableObject {
                     case .ok(let addr, let user, let pass):
                         seededTURN = (addr, user, pass)
                         SharedLogger.shared.log("[AppDebug] WBAuth: TURN creds minted via WB (addr=\(addr))")
+                    case .calleeRejected(let msg):
+                        SharedLogger.shared.log("[AppDebug] WBAuth: callee rejected by chat.wb.ru (\(msg))")
+                        // NOT a session problem: WB could not resolve that id
+                        // as a contact of this account. A re-login would keep
+                        // failing identically, so the message points at the
+                        // Callee ID field instead (2026-10-23).
+                        let reason = msg
+                            .replacingOccurrences(of: "wb callee id rejected (not a contact of this account): ", with: "")
+                            .replacingOccurrences(of: "wb api: HTTP 401: ", with: "")
+                        errorMessage = "WB не может позвонить на этот Callee ID: \(reason.prefix(160)). В Настройках → WB Account Auth укажите числовой id ВТОРОГО аккаунта WB, с которым у вас есть переписка в WB Chat."
+                        return
                     case .cookieRejected(let msg):
                         SharedLogger.shared.log("[AppDebug] WBAuth: session rejected by chat.wb.ru — aborting (\(msg))")
                         // Surface the server's own reason (e.g. 401 "Token
@@ -690,6 +701,12 @@ class TunnelManager: ObservableObject {
                 case .callUnavailable(let code, let msg):
                     SharedLogger.shared.log("[AppDebug] VKAuth: call unavailable (code=\(code)): \(msg)")
                     errorMessage = "VK returns error: \(msg)"
+                    return
+                case .calleeRejected(let msg):
+                    // WB-only shape; on the VK path it means the Go probe
+                    // returned a WB answer — treat as a hard error.
+                    SharedLogger.shared.log("[AppDebug] VKAuth: unexpected calleeRejected: \(msg)")
+                    errorMessage = "Не удалось подключиться: \(msg)"
                     return
                 case .error(let msg):
                     SharedLogger.shared.log("[AppDebug] VKAuth: probe error: \(msg)")
@@ -793,6 +810,11 @@ class TunnelManager: ObservableObject {
                 case .callUnavailable(let code, let msg):
                     SharedLogger.shared.log("[AppDebug] pre-bootstrap: call unavailable (code=\(code)): \(msg)")
                     errorMessage = "VK returns error: \(msg)"
+                    return
+                case .calleeRejected(let msg):
+                    // WB-only shape; not expected on the anonymous path.
+                    SharedLogger.shared.log("[AppDebug] pre-bootstrap: unexpected calleeRejected: \(msg)")
+                    errorMessage = "Не удалось подключиться: \(msg)"
                     return
                 case .error(let msg):
                     SharedLogger.shared.log("[AppDebug] pre-bootstrap: error: \(msg)")
@@ -3260,6 +3282,11 @@ class TunnelManager: ObservableObject {
         case ok(address: String, username: String, password: String)
         case captcha(url: String, sid: String, ts: Double, attempt: Double, token1: String, clientID: String, isRateLimit: Bool)
         case cookieRejected(message: String)
+        /// WB only: the session is fine, the CALLEE id is not ("contact not
+        /// found"). Separate from `cookieRejected` on purpose — re-logging in
+        /// cannot fix it, and the old single case told the user to do exactly
+        /// that (2026-10-23).
+        case calleeRejected(message: String)
         case callUnavailable(code: Int, message: String)
         case error(message: String)
     }
@@ -3376,6 +3403,11 @@ class TunnelManager: ObservableObject {
                 )
             default:
                 let msg = dict["message"] as? String ?? "unknown WB probe error"
+                // Callee first: WB answers 401 for a bad callee id too, and
+                // that answer must never be read as an expired session.
+                if (dict["wb_callee"] as? Bool) == true {
+                    return .calleeRejected(message: msg)
+                }
                 if (dict["wb_rejected"] as? Bool) == true {
                     return .cookieRejected(message: msg)
                 }

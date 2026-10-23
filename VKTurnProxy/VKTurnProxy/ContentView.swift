@@ -72,6 +72,13 @@ struct ContentView: View {
                     // not the NavigationView host.
                     ActiveServerControls(tunnel: tunnel)
 
+                    // The ONE switch between the three cred-path modes. It is
+                    // its own view (own @AppStorage observation) because THIS
+                    // body must not subscribe to anything but the tunnel —
+                    // see the note above.
+                    CredsModePicker()
+                        .padding(.top, 4)
+
                     // Logs & Settings links
                     MainNavigationLinks(tunnel: tunnel)
                         .padding(.bottom, 8)
@@ -441,6 +448,78 @@ enum ServerMode: Int, CaseIterable, Identifiable {
 
 // MARK: - Settings Screen
 
+/// The app's cred-path mode, as ONE control on the main screen: the three
+/// modes the app really has (anonymous VK calls / VK account cookies / WB
+/// account calls) collapsed into a picker, so the user never has to hunt for
+/// two independent toggles in Settings — and Settings shows only the section
+/// that belongs to the chosen mode.
+///
+/// Storage stays the two booleans ("VKAuth"/"WBAuth") that TunnelConfig and
+/// the Go bridge already read: the picker only writes them, mutually
+/// exclusively. Kept OUT of ContentView's body on purpose — an @AppStorage
+/// there re-renders the NavigationView host and tears down pushed screens
+/// (build 177 / GitHub #65).
+private struct CredsModePicker: View {
+    @AppStorage("VKAuth") private var vkAuthEnabled = false
+    @AppStorage("WBAuth") private var wbAuthEnabled = false
+
+    private enum Mode: String, CaseIterable, Identifiable {
+        case anonymous = "Анонимно"
+        case vk = "VK"
+        case wb = "WB"
+        var id: String { rawValue }
+    }
+
+    private var mode: Mode {
+        if wbAuthEnabled { return .wb }
+        if vkAuthEnabled { return .vk }
+        return .anonymous
+    }
+
+    private var binding: Binding<Mode> {
+        Binding(
+            get: { mode },
+            set: { newMode in
+                switch newMode {
+                case .anonymous:
+                    wbAuthEnabled = false
+                    vkAuthEnabled = false
+                case .vk:
+                    wbAuthEnabled = false
+                    vkAuthEnabled = true
+                case .wb:
+                    vkAuthEnabled = false
+                    wbAuthEnabled = true
+                }
+            }
+        )
+    }
+
+    private var caption: String {
+        switch mode {
+        case .anonymous: return "Без аккаунта: анонимные звонки VK (может потребоваться капча)."
+        case .vk:        return "TURN-креды из cookies VK-аккаунта — без капчи. Аккаунт и сессия: Настройки → VK Account Auth."
+        case .wb:        return "TURN-креды из мгновенного звонка WB Chat. Аккаунт и Callee ID: Настройки → WB Account Auth."
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Picker("Creds mode", selection: binding) {
+                ForEach(Mode.allCases) { m in
+                    Text(m.rawValue).tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+            Text(caption)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 24)
+    }
+}
+
 struct SettingsView: View {
     // Only the two GLOBAL settings live here. Every per-server field moved to
     // ServerEditView (build 173-180) and is edited through ServerStore; the 20
@@ -596,8 +675,9 @@ struct SettingsView: View {
                 // why when it is not: the flow cannot log in by itself (VK's
                 // sign-in form inside it is broken), so without the login it
                 // only flashed an empty screen and blamed a login that did not
-                // exist. The cookie-auth toggle is not the condition — the
-                // login is what the call is created from (VKCallCreationGate).
+                // exist. The creds MODE (main-screen picker) is not the
+                // condition — the login is what the call is created from
+                // (VKCallCreationGate).
                 Button {
                     vkCallStatus = ""
                     showVKCallCreate = true
@@ -615,7 +695,7 @@ struct SettingsView: View {
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
-                Text("Creates a new VK call FROM YOUR VK ACCOUNT and puts its link at the top of the field above. This is not anonymous: the call belongs to the account you confirm on the next screen, so a burner is recommended. Created from the saved VK login; the cookie-auth toggle below may stay off.")
+                Text("Creates a new VK call FROM YOUR VK ACCOUNT and puts its link at the top of the field above. This is not anonymous: the call belongs to the account you confirm on the next screen, so a burner is recommended. Created from the saved VK login; the main-screen creds mode may stay on anything (this button only needs the saved login).")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
@@ -651,12 +731,11 @@ struct SettingsView: View {
                 Text("Tap the circle to make a server active; tap the name to edit it. The active server's settings are used when you connect.")
             }
 
-            // VK Account Auth (non-anonymous cookie path). Default OFF. When ON,
-            // GetVKCreds uses ONLY the logged-in cookie (no anonymous fallback).
-            Section {
-                Toggle("Use VK account (cookie) auth", isOn: $vkAuthEnabled)
-
-                if vkAuthEnabled {
+            // VK Account Auth (non-anonymous cookie path). The MODE is chosen
+            // by the main-screen picker (CredsModePicker), so this section is
+            // shown only in VK mode and carries no toggle of its own.
+            if vkAuthEnabled {
+                Section {
                     HStack {
                         Text("Session")
                         Spacer()
@@ -677,21 +756,18 @@ struct SettingsView: View {
                             Label("Delete saved cookies", systemImage: "trash")
                         }
                     }
+                } header: {
+                    Text("VK Account Auth")
+                } footer: {
+                    Text("VK mode: TURN credentials come from the logged-in account's cookies — no captcha. Log in to a VK account (a burner is recommended) in an embedded browser; 2FA works. Only the session cookies are stored, in the Keychain, never in a backup.")
                 }
-            } header: {
-                Text("VK Account Auth")
-            } footer: {
-                Text("Non-anonymous fallback for when VK disables anonymous call join. Log in to a VK account (a burner is recommended) in an embedded browser — 2FA works. Only the session cookies are stored, in the Keychain, never in a backup. When ON the app uses ONLY this path (no anonymous fallback). Turning it OFF keeps the saved cookies for later.")
             }
 
-            // WB Account Auth (chat.wb.ru cred path). Default OFF. When ON,
-            // TURN creds are minted from the logged-in WB session instead of
-            // the VK anonymous/cookie paths — the WB shape of the VKAuth
-            // section above.
-            Section {
-                Toggle("Use WB account auth", isOn: $wbAuthEnabled)
-
-                if wbAuthEnabled {
+            // WB Account Auth (chat.wb.ru cred path). The MODE is chosen by the
+            // main-screen picker (CredsModePicker), so this section is shown
+            // only in WB mode and carries no toggle of its own.
+            if wbAuthEnabled {
+                Section {
                     HStack {
                         Text("Session")
                         Spacer()
@@ -720,6 +796,20 @@ struct SettingsView: View {
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                     }
+                    // How to find the value, and the "not a contact" trap: WB
+                    // resolves the id against THIS account's WB Chat contacts,
+                    // so an id you have no conversation with is refused with
+                    // 401 "contact not found" — which used to surface as
+                    // "the session was rejected" (2026-10-23).
+                    Text("ID — из строки Session, если войти вторым аккаунтом (… (id NNN)); голосовые данные на этот аккаунт не идут, он лишь приёмник мгновенного звонка. Аккаунты должны быть в переписке WB Chat, иначе WB ответит «contact not found».")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    if !wbCallee.trimmingCharacters(in: .whitespaces).isEmpty,
+                       wbCallee.trimmingCharacters(in: .whitespaces).contains(where: { !$0.isNumber }) {
+                        Text("Callee ID — только цифры (числовой WB user id).")
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    }
                     if let own = wbOwnID,
                        !wbCallee.trimmingCharacters(in: .whitespaces).isEmpty,
                        own == wbCallee.trimmingCharacters(in: .whitespaces) {
@@ -733,11 +823,11 @@ struct SettingsView: View {
                             Label("Delete saved WB session", systemImage: "trash")
                         }
                     }
+                } header: {
+                    Text("WB Account Auth")
+                } footer: {
+                    Text("WB mode: TURN credentials are minted from a short WB Chat call that is cancelled immediately. Log in with a phone number + SMS code in the embedded browser; the session (~30 days) is stored only in the Keychain, never in a backup. Callee ID — the second WB account that receives the instant-call; it must differ from yours and be an account you already have a WB Chat conversation with (WB refuses ids outside your contacts: “contact not found”).")
                 }
-            } header: {
-                Text("WB Account Auth")
-            } footer: {
-                Text("Alternative cred path via a WB (Wildberries) account: TURN credentials are minted from a short WB call that is cancelled immediately. Log in with a phone number + SMS code in the embedded browser. The session (~30 days) is stored only in the Keychain, never in a backup. Callee ID — the second WB account that receives the instant-call; it must differ from yours. When ON the app uses ONLY this path.")
             }
 
             Section {
@@ -925,7 +1015,7 @@ struct SettingsView: View {
                     // have ended); without one the rule's own reason applies —
                     // the button is disabled then, so this arm is a defence.
                     vkCallStatus = VKCallCreationGate.reason(vkCallGate)
-                        ?? "VK did not recognise the saved login (its session may have ended). Log in again with “Use VK account (cookie) auth” below, then try again."
+                        ?? "VK did not recognise the saved login (its session may have ended). Switch the main-screen mode to VK and log in again (Settings → VK Account Auth), then try again."
                 case let .failed(msg):
                     vkCallStatus = msg
                 case .cancelled:

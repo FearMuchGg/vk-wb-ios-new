@@ -134,10 +134,50 @@ type APIError struct {
 
 func (e *APIError) Error() string { return fmt.Sprintf("wb api: HTTP %d: %s", e.Status, e.Body) }
 
-// IsAuthError reports whether the session must be renewed (log in again).
+// calleeRejectionWords are the message fragments WB uses when it rejects the
+// CALLEE id rather than the session. WB answers these with HTTP 401 (code 16)
+// too, so the status alone cannot tell them apart from an expired session —
+// measured 2026-10-23: a wrong callee id came back as
+// `401 {"message":"contact not found: 151559540","code":16}`, which the app
+// reported as "the session was rejected — log in again".
+//
+// "contact not found": the id is not a WB Chat contact of this account.
+// "caller and callee must differ": the user passed their own id.
+// "permission denied": the id exists but may not be called.
+var calleeRejectionWords = []string{
+	"contact not found",
+	"caller and callee must differ",
+	"permission denied",
+}
+
+func (e *APIError) isCalleeRejection() bool {
+	body := strings.ToLower(e.Body)
+	for _, w := range calleeRejectionWords {
+		if strings.Contains(body, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAuthError reports whether the session must be renewed (log in again). A
+// 401 whose body is a CALLEE rejection is NOT one: the session is fine and the
+// user id in the request is wrong (see IsCalleeError).
 func IsAuthError(err error) bool {
 	var a *APIError
-	return errors.As(err, &a) && a.Status == http.StatusUnauthorized
+	if !errors.As(err, &a) || a.Status != http.StatusUnauthorized {
+		return false
+	}
+	return !a.isCalleeRejection()
+}
+
+// IsCalleeError reports a business rejection of the callee id — not of the
+// session: WB answered "contact not found", "caller and callee must differ"
+// or "permission denied". Such an error must neither latch the re-login state
+// nor tell the user to log in again.
+func IsCalleeError(err error) bool {
+	var a *APIError
+	return errors.As(err, &a) && a.isCalleeRejection()
 }
 
 func (c *Client) post(ctx context.Context, method string, body any, out any) error {

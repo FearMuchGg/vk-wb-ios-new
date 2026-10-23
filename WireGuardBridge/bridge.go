@@ -1100,6 +1100,7 @@ func wgSetWBAuth(enabled C.int32_t, sessionJSON *C.char, callee *C.char) *C.char
 //
 //	{"status":"ok","turn_address":"...","turn_username":"...","turn_password":"..."}
 //	{"status":"error","message":"...","wb_rejected":true}    // 401/expired → re-login
+//	{"status":"error","message":"...","wb_callee":true}      // callee id is not a contact → fix the Callee ID
 //	{"status":"error","message":"..."}
 //
 //export wgProbeWBCreds
@@ -1117,6 +1118,11 @@ func wgProbeWBCreds(sessionJSON *C.char, callee *C.char) *C.char {
 		resp["message"] = err.Error()
 		if errors.Is(err, proxy.ErrWBAuthRejected) {
 			resp["wb_rejected"] = true
+		}
+		// The callee-id rejection is a SEPARATE shape: the session is valid and
+		// the app must not offer a re-login for it (WB answers 401 either way).
+		if errors.Is(err, proxy.ErrWBCalleeRejected) {
+			resp["wb_callee"] = true
 		}
 	}
 	out, mErr := json.Marshal(resp)

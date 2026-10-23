@@ -12,10 +12,10 @@
 // 2026-09-16). So the control is unavailable until a login is on record, and
 // the caption says why and how.
 //
-// 🚨 The cookie-auth TOGGLE is not the condition. It decides what the TUNNEL
-// authenticates with; the call needs the LOGIN, which the toggle's section
-// harvests and keeps whether the toggle is on or off. The rule takes the saved
-// login's expiry and nothing else, so the harness can drive it.
+// 🚨 The creds MODE is not the condition. It decides what the TUNNEL
+// authenticates with; the call needs the LOGIN, which the VK Account Auth
+// section harvests and keeps whether that mode is selected or not. The rule
+// takes the saved login's expiry and nothing else, so the harness can drive it.
 
 import Foundation
 
@@ -42,9 +42,9 @@ enum VKCallCreationGate {
         case .available:
             return nil
         case .noLogin:
-            return "Unavailable without a saved VK login. Turn on “Use VK account (cookie) auth” below and log in; the toggle can be turned off again afterwards — the saved login is what the call is created from."
+            return "Unavailable without a saved VK login. Switch the main-screen mode to VK and log in (Settings → VK Account Auth); the mode may be switched back afterwards — the saved login is what the call is created from."
         case .loginExpired:
-            return "The saved VK login has expired. Log in again under “Use VK account (cookie) auth” below (turn it on if it is off; it can be turned off again afterwards)."
+            return "The saved VK login has expired. Log in again in Settings → VK Account Auth (switch the main-screen mode to VK first; switch it back afterwards)."
         }
     }
 }

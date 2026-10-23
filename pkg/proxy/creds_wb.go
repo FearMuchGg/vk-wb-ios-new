@@ -83,6 +83,15 @@ const wbCredsReuseBuffer = 40 * time.Minute
 // on a dead session (the WB shape of ErrCookieRejected).
 var ErrWBAuthRejected = errors.New("wb session rejected (re-login to chat.wb.ru required)")
 
+// ErrWBCalleeRejected signals chat.wb.ru refused the CALLEE id, not the
+// session: WB answers "contact not found" (and the 400/403 callee family)
+// with a 401 body as well, so the app must show this as a Callee ID problem —
+// the session is fine and a re-login will not help. Kept separate from
+// ErrWBAuthRejected so the app never asks for a needless re-login
+// (2026-10-23: "contact not found: 151559540", arriving as 401 code 16, was
+// reported as an expired session).
+var ErrWBCalleeRejected = errors.New("wb callee id rejected (not a contact of this account)")
+
 var (
 	wbHostIPsMu sync.RWMutex
 	wbHostIPs   = make(map[string][]string) // host (no port) → pre-resolved IPs
@@ -238,6 +247,12 @@ func wbCredForSlot(ctx context.Context, slot int) (*TURNCreds, error) {
 	client.HostIPs = wbHostIPsSnapshot()
 	creds, err := client.Fetch(ctx, callee)
 	if err != nil {
+		if wbcreds.IsCalleeError(err) {
+			// The session is fine; the callee id is not. DO NOT latch the
+			// fatal auth state: that would stop the tunnel with a re-login
+			// message the user cannot fix by logging in.
+			return nil, fmt.Errorf("%w: %v", ErrWBCalleeRejected, err)
+		}
 		if wbcreds.IsAuthError(err) {
 			setWBAuthFatal(fmt.Sprintf("%v", err))
 			return nil, fmt.Errorf("%w: %v", ErrWBAuthRejected, err)
@@ -283,6 +298,9 @@ func WBProbeCreds(sessionJSON, callee string) (*TURNCreds, error) {
 	defer cancel()
 	creds, err := client.Fetch(ctx, callee)
 	if err != nil {
+		if wbcreds.IsCalleeError(err) {
+			return nil, fmt.Errorf("%w: %v", ErrWBCalleeRejected, err)
+		}
 		if wbcreds.IsAuthError(err) {
 			return nil, fmt.Errorf("%w: %v", ErrWBAuthRejected, err)
 		}

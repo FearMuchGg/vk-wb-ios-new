@@ -2585,12 +2585,12 @@ do {
         check(tm.components(separatedBy: "if attemptCancelled() { return }").count - 1 >= 3,
               "the attempt checks for the cancel after each of its waits, not only at the end")
     }
-    // 🚨 "Get VK call URL" IS GATED BY THE SAVED LOGIN, NOT BY THE TOGGLE (the
-    // user's report, 2026-09-16): the OAuth flow cannot log in by itself (VK's
-    // sign-in form inside it is broken — issue #69's finding), so without the
-    // saved cookie pair the button flashed an empty screen and then blamed a
-    // login that did not exist. One rule decides the control's enabled state
-    // and the caption under it; the cookie-auth toggle is not an input.
+    // 🚨 "Get VK call URL" IS GATED BY THE SAVED LOGIN, NOT BY THE CREDS MODE
+    // (the user's report, 2026-09-16): the OAuth flow cannot log in by itself
+    // (VK's sign-in form inside it is broken — issue #69's finding), so without
+    // the saved cookie pair the button flashed an empty screen and then blamed
+    // a login that did not exist. One rule decides the control's enabled state
+    // and the caption under it; the main-screen creds mode is not an input.
     do {
         let past = Date(timeIntervalSinceNow: -60)
         let future = Date(timeIntervalSinceNow: 3600)
@@ -2605,13 +2605,13 @@ do {
               "…while a live login enables it with no caption")
         let whyNone = VKCallCreationGate.reason(none) ?? ""
         let whyExpired = VKCallCreationGate.reason(expired) ?? ""
-        check(whyNone.contains("Unavailable without a saved VK login") && whyNone.contains("Use VK account (cookie) auth") && whyNone.contains("turned off again"),
-              "🚨 the caption says WHY and HOW: no saved login, log in under the cookie-auth toggle, the toggle may go off again")
-        check(whyExpired.contains("expired") && whyExpired.contains("Use VK account (cookie) auth"),
+        check(whyNone.contains("Unavailable without a saved VK login") && whyNone.contains("VK Account Auth") && whyNone.contains("switched back"),
+              "🚨 the caption says WHY and HOW: no saved login, log in under Settings → VK Account Auth, the mode may be switched back")
+        check(whyExpired.contains("expired") && whyExpired.contains("VK Account Auth"),
               "…and names the expiry when that is the reason")
         let gateSrc = codeWithoutComments("VKTurnProxy/VKTurnProxy/VKCallCreationGate.swift")
         check(!gateSrc.contains("vkAuthEnabled") && gateSrc.contains("static func state(loginExpiry: Date?, now: Date = Date()) -> State"),
-              "🚨 the rule takes the saved login's expiry and nothing else — the cookie-auth toggle is not the condition")
+              "🚨 the rule takes the saved login's expiry and nothing else — the creds mode is not the condition")
         let cvg = codeWithoutComments("VKTurnProxy/VKTurnProxy/ContentView.swift")
         let label = cvg.range(of: "Label(\"Get VK call URL\", systemImage: \"phone.badge.plus\")")
         check(label != nil && String(cvg[label!.upperBound...]).prefix(200).contains(".disabled(!VKCallCreationGate.isAvailable(vkCallGate))"),
