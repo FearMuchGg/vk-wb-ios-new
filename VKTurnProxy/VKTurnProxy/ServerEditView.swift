@@ -228,7 +228,7 @@ struct ServerEditView: View {
                 draft.csqttDeviceID = UUID().uuidString
             }
         }
-        .navigationTitle(draft.serverName.isEmpty ? "Server" : draft.serverName)
+        .navigationTitle(draft.serverName.isEmpty ? "Сервер" : draft.serverName)
         .navigationBarTitleDisplayMode(.inline)
         // Persist every edit through the store (projects onto the flat keys when
         // this is the active server). onChange does not fire on first render.

@@ -186,7 +186,7 @@ struct SpeedTestServerPicker: View {
             }
         }
         .searchable(text: $query, prompt: "Имя, город или провайдер")
-        .navigationTitle("Server")
+        .navigationTitle("Сервер")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if runner.servers.isEmpty { runner.loadServers() } }
     }

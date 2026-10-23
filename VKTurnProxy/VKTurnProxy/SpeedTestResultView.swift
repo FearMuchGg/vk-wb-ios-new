@@ -137,7 +137,7 @@ struct SpeedTestResultView: View {
     /// healthy on a pool full of sockets the measurement never touched — 7 idle
     /// discovery sockets plus one multiplexed HTTP/2 socket reported "8 of 8".
     static func connections(_ phase: SpeedTestPhase, threads: Int) -> String {
-        String(format: "%d threads · %d TCP connections carried data · %d opened",
+        String(format: "потоков: %d · TCP-соединений передавали данные: %d · открыто: %d",
                threads, phase.connsUsed, phase.dials)
     }
 

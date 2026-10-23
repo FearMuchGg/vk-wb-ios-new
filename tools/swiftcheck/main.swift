@@ -700,7 +700,7 @@ do {
     moved.record(.directMode)
     check(!moved.isAttributable,
           "🚨 a run whose route changed is NOT attributable to either path")
-    check(moved.label.contains("CHANGED"),
+    check(moved.label.contains("МАРШРУТ СМЕНИЛСЯ"),
           "🚨 and the result says so instead of picking one of them")
 
     var andBack = SpeedTestPathTrace(.throughVPN)
@@ -1482,7 +1482,7 @@ do {
     var moved = SpeedTestPathTrace(.throughVPN)
     moved.record(.directMode)
     let movedLines = SpeedTestLog.result(run, progress: progress, path: moved).joined(separator: "\n")
-    check(movedLines.contains("CHANGED"),
+    check(movedLines.contains("МАРШРУТ СМЕНИЛСЯ"),
           "🚨 a run whose route moved is logged as belonging to NEITHER path — printing one " +
           "would invent an attribution the screen itself refuses to make")
 
