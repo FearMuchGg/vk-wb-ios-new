@@ -31,8 +31,8 @@ enum ConnectButtonAction: Equatable {
 
     var label: String {
         switch self {
-        case .connect: return "Connect"
-        case .disconnect: return "Disconnect"
+        case .connect: return "Подключить"
+        case .disconnect: return "Отключить"
         }
     }
 }

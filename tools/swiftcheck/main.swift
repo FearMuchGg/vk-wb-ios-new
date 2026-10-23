@@ -2554,7 +2554,7 @@ do {
         check(ConnectButtonAction.forTap(status: .disconnected, preBootstrapInProgress: false) == .connect
               && ConnectButtonAction.forTap(status: .invalid, preBootstrapInProgress: false) == .connect,
               "…while an idle tunnel takes a Connect")
-        check(ConnectButtonAction.disconnect.label == "Disconnect" && ConnectButtonAction.connect.label == "Connect",
+        check(ConnectButtonAction.disconnect.label == "Отключить" && ConnectButtonAction.connect.label == "Подключить",
               "the label is the action's")
         let cvb = codeWithoutComments("VKTurnProxy/VKTurnProxy/ContentView.swift")
         check(cvb.components(separatedBy: "ConnectButtonAction.forTap(status: tunnel.status, preBootstrapInProgress: tunnel.preBootstrapInProgress)").count - 1 == 1
