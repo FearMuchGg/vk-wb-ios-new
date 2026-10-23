@@ -49,7 +49,7 @@ struct ContentView: View {
         NavigationView {
             // ScrollView is the safety net for very small screens
             // (iPhone SE etc.). When the stats grid grows enough that
-            // it would push Logs/Settings below the visible area, the
+            // it would push the controls below the visible area, the
             // user can scroll instead of losing access to them. On
             // larger screens the content fits without scrolling.
             ScrollView {
@@ -78,13 +78,20 @@ struct ContentView: View {
                     // see the note above.
                     CredsModePicker()
                         .padding(.top, 4)
-
-                    // Logs & Settings links
-                    MainNavigationLinks(tunnel: tunnel)
-                        .padding(.bottom, 8)
                 }
                 .frame(maxWidth: .infinity)
+                // Breathing room above the pinned bar; the inset (below)
+                // already reserves the bar's own height in the scroll area.
                 .padding(.top, 8)
+                .padding(.bottom, 12)
+            }
+            // 🚨 THE BAR IS AN INSET ON THE SCREEN, NOT A ROW IN THE SCROLL.
+            // Telegram's bar floats over the content and stays put while the
+            // screen scrolls; a row at the end of the VStack scrolled away on a
+            // small phone — the one place it must not (the old Logs/Settings
+            // row was already the first thing to fall off an SE).
+            .safeAreaInset(edge: .bottom) {
+                MainNavigationLinks(tunnel: tunnel)
             }
             .navigationTitle("VK Turn Proxy")
             .navigationBarTitleDisplayMode(.inline)
@@ -165,7 +172,10 @@ struct ContentView: View {
     }
 }
 
-/// The two links out of the main screen, deliberately in a view of their own.
+/// The app's bottom bar, in the shape Telegram uses: a floating glass strip
+/// pinned to the bottom edge (via `safeAreaInset` on the main screen), four
+/// equal cells, one per destination — Logs, Speed test, Settings and the
+/// Advanced screen that used to hide inside Settings.
 ///
 /// `tunnel` is held but NOT observed (plain `let`, no `@ObservedObject`), so
 /// this subtree's value never changes and SwiftUI leaves it — and the screens
@@ -175,21 +185,83 @@ struct ContentView: View {
 /// keeping the links out of the churning body makes that class of regression
 /// harmless rather than a repeat bug. LogsView observes the manager itself, so
 /// it still updates live once pushed.
+///
+/// ⚠️ Plain `NavigationLink`s, one per cell, exactly as the previous row of
+/// links was: a cell is only reachable from the MAIN screen (the bar is not on
+/// the pushed screens), so two of them cannot stack. The bar is a separate type
+/// for the same reason the old row was one — the NavigationView host must
+/// declare no @AppStorage and no @State (swiftcheck enforces both).
 private struct MainNavigationLinks: View {
     let tunnel: TunnelManager
 
-    var body: some View {
-        HStack(spacing: 24) {
-            NavigationLink(destination: LogsView(tunnel: tunnel)) {
-                Label("Logs", systemImage: "doc.text")
-            }
-            NavigationLink(destination: SpeedTestView(tunnel: tunnel)) {
-                Label("Speed test", systemImage: "speedometer")
-            }
-            NavigationLink(destination: SettingsView()) {
-                Label("Settings", systemImage: "gear")
+    private enum Cell: String, CaseIterable, Identifiable {
+        case logs, speed, settings, advanced
+        var id: String { rawValue }
+
+        /// Short captions: the four cells share the width, and the full names
+        /// ("Спид-тест", "Доп. настройки") do not fit a quarter of a phone.
+        var title: String {
+            switch self {
+            case .logs: return "Логи"
+            case .speed: return "Спид-тест"
+            case .settings: return "Настройки"
+            case .advanced: return "Доп."
             }
         }
+
+        var systemImage: String {
+            switch self {
+            case .logs: return "doc.text"
+            case .speed: return "speedometer"
+            case .settings: return "gear"
+            case .advanced: return "slider.horizontal.3"
+            }
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            cell(.logs) { LogsView(tunnel: tunnel) }
+            cell(.speed) { SpeedTestView(tunnel: tunnel) }
+            cell(.settings) { SettingsView() }
+            cell(.advanced) { AdvancedView() }
+        }
+        // The glass. `.ultraThinMaterial` is the system's own blur, so the bar
+        // follows light/dark without a hand-picked fill; the hairline keeps the
+        // edge visible over content that scrolls under it. Both need iOS 15,
+        // which is this target's minimum.
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial,
+                    in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+    }
+
+    /// One cell: icon over caption, filling a quarter of the bar. The whole cell
+    /// is the tap target, not just the glyph.
+    private func cell<Destination: View>(
+        _ which: Cell,
+        @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        NavigationLink(destination: destination()) {
+            VStack(spacing: 3) {
+                Image(systemName: which.systemImage)
+                    .font(.system(size: 18))
+                Text(which.title)
+                    .font(.system(size: 10))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(.primary)
     }
 }
 
@@ -643,61 +715,71 @@ struct SettingsView: View {
     private var cookieConnCap: Int { TunnelConfig.cookieConnCap(callLinks: vkLinkLines.count) }
     var body: some View {
         Form {
-            Section("VK Call Link") {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(vkAuthEnabled
-                         ? "VK Call Link(s) — one per line (currently \(vkLinkLines.count))"
-                         : "VK Call Link")
-                        .font(.caption).foregroundColor(.secondary)
-                    TextEditor(text: $vkLink)
-                        // 38pt was ~1 line — a real join link (vk.ru/call/join/<hash>)
-                        // wraps to 2-3 lines at typical widths and got clipped inside
-                        // the field with no visual hint there was more to scroll to.
-                        .frame(minHeight: vkAuthEnabled ? 110 : 70)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                }
-                if vkAuthEnabled {
-                    let n = vkLinkLines.count
-                    Text(n == 0
-                         ? "Add at least one call link (one per line). Each adds 2 TURN relays (~20 connections); the first line is also anonymous mode."
-                         : "\(n) link\(n == 1 ? "" : "s") → \(n * 2) TURN relays, up to \(cookieConnCap) connections. First line is also the anonymous-mode call.")
-                        .font(.caption2).foregroundColor(.secondary)
-                }
-                hint(ConfigValidation.vkLink(vkLinkPrimary))
+            // 🚫 VK CALL LINK IS VK-MODE ONLY (2026-10-23). In WB mode the
+            // tunnel's TURN relays come from the WB instant-call, so this field
+            // was dead weight on screen: it could not affect the connection the
+            // user was about to make, and a link typed there was silently
+            // ignored. The creds-mode picker on the main screen is the single
+            // place that decides the path (anonymous/VK/WB), so the section
+            // follows it instead of sitting there for all three. Anonymous mode
+            // keeps it on purpose — the first line IS the anonymous call.
+            if !wbAuthEnabled {
+                Section("VK Call Link") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(vkAuthEnabled
+                             ? "VK Call Link(s) — one per line (currently \(vkLinkLines.count))"
+                             : "VK Call Link")
+                            .font(.caption).foregroundColor(.secondary)
+                        TextEditor(text: $vkLink)
+                            // 38pt was ~1 line — a real join link (vk.ru/call/join/<hash>)
+                            // wraps to 2-3 lines at typical widths and got clipped inside
+                            // the field with no visual hint there was more to scroll to.
+                            .frame(minHeight: vkAuthEnabled ? 110 : 70)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                    }
+                    if vkAuthEnabled {
+                        let n = vkLinkLines.count
+                        Text(n == 0
+                             ? "Add at least one call link (one per line). Each adds 2 TURN relays (~20 connections); the first line is also anonymous mode."
+                             : "\(n) link\(n == 1 ? "" : "s") → \(n * 2) TURN relays, up to \(cookieConnCap) connections. First line is also the anonymous-mode call.")
+                            .font(.caption2).foregroundColor(.secondary)
+                    }
+                    hint(ConfigValidation.vkLink(vkLinkPrimary))
 
-                // Create a call through VK's API instead of by hand in a
-                // browser. VK now ends a hand-made call the moment its creator
-                // leaves, so links made today die immediately (older ones keep
-                // working) — GitHub issue #69. A call started via calls.start
-                // survives with nobody in it.
-                // 🚨 Enabled only with a SAVED VK LOGIN, and the caption says
-                // why when it is not: the flow cannot log in by itself (VK's
-                // sign-in form inside it is broken), so without the login it
-                // only flashed an empty screen and blamed a login that did not
-                // exist. The creds MODE (main-screen picker) is not the
-                // condition — the login is what the call is created from
-                // (VKCallCreationGate).
-                Button {
-                    vkCallStatus = ""
-                    showVKCallCreate = true
-                } label: {
-                    Label("Get VK call URL", systemImage: "phone.badge.plus")
-                }
-                .disabled(!VKCallCreationGate.isAvailable(vkCallGate))
-                if let why = VKCallCreationGate.reason(vkCallGate) {
-                    Text(why)
-                        .font(.caption2)
-                        .foregroundColor(.orange)
-                }
-                if !vkCallStatus.isEmpty {
-                    Text(vkCallStatus)
+                    // Create a call through VK's API instead of by hand in a
+                    // browser. VK now ends a hand-made call the moment its creator
+                    // leaves, so links made today die immediately (older ones keep
+                    // working) — GitHub issue #69. A call started via calls.start
+                    // survives with nobody in it.
+                    // 🚨 Enabled only with a SAVED VK LOGIN, and the caption says
+                    // why when it is not: the flow cannot log in by itself (VK's
+                    // sign-in form inside it is broken), so without the login it
+                    // only flashed an empty screen and blamed a login that did not
+                    // exist. The creds MODE (main-screen picker) is not the
+                    // condition — the login is what the call is created from
+                    // (VKCallCreationGate).
+                    Button {
+                        vkCallStatus = ""
+                        showVKCallCreate = true
+                    } label: {
+                        Label("Get VK call URL", systemImage: "phone.badge.plus")
+                    }
+                    .disabled(!VKCallCreationGate.isAvailable(vkCallGate))
+                    if let why = VKCallCreationGate.reason(vkCallGate) {
+                        Text(why)
+                            .font(.caption2)
+                            .foregroundColor(.orange)
+                    }
+                    if !vkCallStatus.isEmpty {
+                        Text(vkCallStatus)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    Text("Creates a new VK call FROM YOUR VK ACCOUNT and puts its link at the top of the field above. This is not anonymous: the call belongs to the account you confirm on the next screen, so a burner is recommended. Created from the saved VK login; the main-screen creds mode may stay on anything (this button only needs the saved login).")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
-                Text("Creates a new VK call FROM YOUR VK ACCOUNT and puts its link at the top of the field above. This is not anonymous: the call belongs to the account you confirm on the next screen, so a burner is recommended. Created from the saved VK login; the main-screen creds mode may stay on anything (this button only needs the saved login).")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
             }
 
             // One NavigationLink per server (stable identity) — avoids the
@@ -827,12 +909,6 @@ struct SettingsView: View {
                     Text("WB Account Auth")
                 } footer: {
                     Text("WB mode: TURN credentials are minted from a short WB Chat call that is cancelled immediately. Log in with a phone number + SMS code in the embedded browser; the session (~30 days) is stored only in the Keychain, never in a backup. Callee ID — the second WB account that receives the instant-call; it must differ from yours and be an account you already have a WB Chat conversation with (WB refuses ids outside your contacts: “contact not found”).")
-                }
-            }
-
-            Section {
-                NavigationLink(destination: AdvancedView()) {
-                    Label("Advanced", systemImage: "slider.horizontal.3")
                 }
             }
 
