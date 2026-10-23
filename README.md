@@ -1,69 +1,80 @@
-<img src="icon.png" alt="WKB TURN" width="96" align="left" hspace="12" vspace="4">
+# wb-turn-creds
 
-# WKB TURN — iOS
+Получение TURN-кредов из звонков WB Chat (мессенджер Wildberries, chat.wb.ru) на Go. Сделано для работы через TURN под белыми списками, например вместе с [vk-turn-proxy](https://github.com/anton48/vk-turn-proxy-ios) вместо кредов VK.
 
-Приложение для iOS, разработанное в исследовательских и образовательных целях, которое реализует туннель (VPN) между клиентским устройством и сервером. 
 
-Для построения туннеля могут быть использованы несколько разновидностей протоколов, общей частью которых является работа через [TURN relay](https://www.rfc-editor.org/info/rfc8656/). По умолчанию используются relay [ВКонтакте](https://vk.com), но можно задать другой TURN relay (или несколько) в настройках. Использование TURN relay как промежуточного звена позволяет приложению работать в том числе в условиях фильтрации трафика в корпоративной сети или у сотового провайдера.
 
-## Установка
 
-Загрузите приложение TestFlight из AppStore на устройство, затем откройте на нем [ссылку](https://testflight.apple.com/join/ANm6cmDv). 
 
-Так же, возможна самостоятельная загрузка IPA файла из раздела [Releases](https://github.com/anton48/vk-turn-proxy-ios/releases) на устройство. Но сначала потребуется подписать IPA сертификатом **платного** эккаунта разработчика ([это требование Apple для работы с VPN](https://developer.apple.com/help/account/reference/supported-capabilities-ios)). При загрузке такого IPA файла на устройство само подключение будет рабочим, но не будет работать статистика, сохранение TURN credentials и профайла, а логи будут очень ограниченными. При подписке сертификатом от бесплатного эккаунта приложение работать не будет.
+## Что это за TURN
 
-## Сборка через GitHub Actions (unsigned IPA)
+- P2P-звонки в WB Chat идут через coturn `176.101.92.167:3478` (udp/tcp), realm `wb-stream-turn-1.wb.ru`.
+- Релеит на любые внешние IP.
+- Под белыми списками адрес доступен (проверял на мобильном интернете, когда обычные сайты не открывались).
+- Креды временные: username `<unix_expiry>:<userId>`, живут ~3 часа.
+- На одни креды с одного IP открыл 309 аллокаций, лимита (486) не увидел.
+- `176.101.92.168` и `.169` в ответе идут как stun, но аллокации на них с теми же кредами тоже открываются (релеят ли наружу — не проверял).
 
-В этом форке есть готовый workflow `.github/workflows/ios-build.yml`. Залейте репозиторий на GitHub — сборка запустится сама (push в `main`, pull request или вручную из вкладки Actions).
+## Как получить креды
 
-Что делает workflow на macOS-раннере:
+1. `POST https://chat.wb.ru/api/vcs/v1/p2p/calls:initiateCall`
 
-1. `go build ./...` + `go vet` — быстрая проверка Go-части;
-2. собирает `WireGuardTURN.xcframework` (`make -C WireGuardBridge xcframework`) — Go-рантайм компилируется дважды (устройство + симулятор) с патчем GOROOT на монотонные таймеры;
-3. ставит `xcodegen` и генерирует `VKTurnProxy.xcodeproj` из `project.yml` (сам проект в git не коммитится);
-4. `xcodebuild` с `CODE_SIGNING_ALLOWED=NO` — без подписи, без Apple Developer-аккаунта;
-5. упаковывает `Payload/VKTurnProxy.app` в **`VKTurnProxy-unsigned.ipa`** и выкладывает как артефакт `VKTurnProxy-unsigned-ipa` (Retention 30 дней).
+   ```json
+   {"calleeId": "<id другого аккаунта>", "callType": "CALL_TYPE_AUDIO", "idempotencyKey": "<uuid4>"}
+   ```
 
-Дальше скачайте артефакт из вкладки **Actions → ios-build → Artifacts** и подпишите его своим сертификатом — Sideloadly, eSign, `codesign` и т.п. При подписи обязательно укажите App Group `group.com.vkturnproxy.app` (Sideloadly умеет сам), иначе статистика/кэш кредов/логи работать не будут, хотя туннель поднимется.
+   В ответе `rtcConfig.iceServers[]`, там запись `turn:176.101.92.167:3478?...` с `username` и `credential`.
+2. Сразу `POST .../calls:cancelCall` с `{"callId": "...", "expectedVersion": "1"}`. Креды после отмены остаются рабочими.
 
-## Режим WB (Wildberries Chat)
+Самому себе звонить нельзя (`400 caller and callee must differ`), случайным id тоже (`403 permission denied`). Нужен второй аккаунт WB, ему при каждом получении кредов приходит короткий пропущенный. Отвечать не надо.
 
-Рядом с VK-авторизацией в Настройках есть секция **WB Account Auth** — альтернативный способ получения TURN-кредов через звонки WB Chat (`chat.wb.ru`), см. [wbcreds](pkg/wbcreds/wbcreds.go) и корневой [wb-turn-creds](../README.md).
+## Авторизация
 
-Как это работает:
+Нужны три куки chat.wb.ru после входа по номеру телефона:
 
-- включаете тумблер **Use WB account auth**, входите по номеру телефона (код придёт в СМС) во встроенном браузере — сессия (~30 дней) сохраняется только в Keychain, никогда не попадает в бэкапы и providerConfiguration;
-- указываете **Callee ID** — id второго аккаунта WB: каждое получение кредов — это реальный короткий звонок ему, который сразу отменяется (приходит «пропущенный»; отвечать не нужно). Звонить самому себе нельзя — API вернёт `400 caller and callee must differ`;
-- креды временные (~3 часа) и кэшируются в App Group (`creds-pool.json`, отдельный режим `wb` — не смешивается с anon/cookie), обновляются по мере надобности — без кэша каждый слот соединений означал бы пропущенный звонок;
-- при отклонении сессии сервером (401) туннель останавливается с понятной ошибкой «WB-сессия отклонена или истекла» — нужно войти заново;
-- релеи WB (`176.101.92.167:3478` и т.п.) подставляются автоматически из ответа API — переопределение TURN-серверов из настроек в этом режиме не применяется.
+| кука | поле в session.json |
+|---|---|
+| `wbid-sdk-access-token` | `access_token` (JWT, живёт ~30 дней) |
+| `wbid-sdk-validation-key` (httpOnly) | `validation_key` |
+| `device_id` | `device_id` |
 
-Режимы взаимоисключающие: включение WB выключает VK-авторизацию (и наоборот); когда WB выключен, приложение работает как раньше — через анонимные звонки VK или cookie-режим.
+Токен шлётся как `Authorization: Bearer ...`, а `wbid-sdk-validation-key` и `device_id` в `Cookie`.
 
-## Документация
+**Важно:** в JWT есть claim `validation_key` = sha256 от куки `wbid-sdk-validation-key`. Если куку не слать, API работает минут 15 после активности браузера, а потом отвечает `401 {"message":"Token validation failed","code":16}`. С кукой работает стабильно.
 
-[Как это работает](https://github.com/anton48/vk-turn-proxy-ios/blob/main/docs/setup.md#как-это-работает)
+Refresh токена (`POST /oauth-bff/api/v1/token`, `grantType: refresh_token`), пока токен жив, у меня отдавал 401. Как он ведёт себя ближе к истечению, не проверял. На крайний случай можно просто заново войти.
 
-[Что необходимо для работы](https://github.com/anton48/vk-turn-proxy-ios/blob/main/docs/setup.md#что-необходимо-для-работы)
+## Использование
 
-[Режимы работы](https://github.com/anton48/vk-turn-proxy-ios/blob/main/docs/setup.md#режимы-работы)
+```go
+s := wbcreds.Session{AccessToken: "...", ValidationKey: "...", DeviceID: "..."}
+cr, err := wbcreds.New(s).Fetch(ctx, "<calleeId>")
+// cr.Address = "176.101.92.167:3478", cr.Username, cr.Password, cr.Expires
+```
 
-[Настройки приложения](https://github.com/anton48/vk-turn-proxy-ios/blob/main/docs/setup.md#настройки-клиентского-приложения)
+Обновлять креды стоит примерно раз в 2,5 часа.
 
-[Автоматические ссылки](https://github.com/anton48/vk-turn-proxy-ios/blob/main/docs/setup.md#автоматические-ссылки)
+Как встроить в iOS-приложение: [INTEGRATION.md](INTEGRATION.md).
 
-[Backup/Restore](https://github.com/anton48/vk-turn-proxy-ios/blob/main/docs/setup.md#backuprestore)
+CLI для проверки:
 
-[Капча](https://github.com/anton48/vk-turn-proxy-ios/blob/main/docs/setup.md#капча)
+```
+cp session.example.json session.json   # вписать свои куки
+go run ./cmd/wbcreds -session session.json -callee <id> -test 20
+go run ./cmd/wbcreds -session session.json -whoami   # свой id
+```
 
-[Ответы на частые вопросы, решение проблем](https://github.com/anton48/vk-turn-proxy-ios/blob/main/docs/setup.md#ответы-на-частые-вопросы-решение-проблем)
+`-test N` открывает N аллокаций на полученных кредах.
 
-## Credits
+## Проверено
 
-Based on [vk-turn-proxy](https://github.com/cacggghp/vk-turn-proxy) by [cacggghp](https://github.com/cacggghp).
+- Windows: форк turnrelay + sing-box (TUN) → TURN WB → сервер vk-turn-proxy (`-srtp`) → WireGuard. По кабелю ~25 Мбит/с вниз при 16 аллокациях.
+- iPhone, приложение vk-turn-proxy: креды WB подставлены вручную через fullbackup (`turn_pool.creds` + TURN server override `176.101.92.167:3478`). Все 30 conn поднялись, под белыми списками работают Telegram и сайты. Сервер и транспорт без изменений, не хватает только автоматического получения кредов в приложении.
 
-## License
+## Не коммитьте
 
-[GNU General Public License v3.0](LICENSE) (GPL-3.0) — as a derivative of [vk-turn-proxy](https://github.com/cacggghp/vk-turn-proxy) (GPL-3.0).
+`session.json` — это доступ к вашему аккаунту WB.
 
-Files that carry an `SPDX-License-Identifier` header are additionally available under the license named there (e.g. MIT); the project as a whole is GPL-3.0.
+## Лицензия
+
+MIT
