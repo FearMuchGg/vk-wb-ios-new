@@ -2,7 +2,7 @@
 """quick_link.py — generate a 1-Click vkturnproxy:// connection-link URL.
 
 The output is a single `vkturnproxy://import?data=<base64>` string ready
-to AirDrop / message / paste onto an iPhone running VK Turn Proxy. Tapping
+to AirDrop / message / paste onto an iPhone running WKB TURN. Tapping
 the link launches the app, shows a confirm alert with the deployment
 fingerprint, and applies the settings on confirm. The same payload also
 works pasted bare on the iPhone clipboard (Settings → Backup & Restore →

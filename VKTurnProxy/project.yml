@@ -28,7 +28,7 @@ targets:
     info:
       path: VKTurnProxy/Info.plist
       properties:
-        CFBundleDisplayName: "VK Turn Proxy"
+        CFBundleDisplayName: "WKB TURN"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # Declare that we don't use non-exempt encryption — only standard
@@ -168,7 +168,7 @@ targets:
     info:
       path: PacketTunnel/Info.plist
       properties:
-        CFBundleDisplayName: "VK Turn Proxy Tunnel"
+        CFBundleDisplayName: "WKB TURN Tunnel"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
@@ -217,7 +217,7 @@ targets:
     info:
       path: VKTurnProxyWidget/Info.plist
       properties:
-        CFBundleDisplayName: "VK Turn Proxy Widget"
+        CFBundleDisplayName: "WKB TURN Widget"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:

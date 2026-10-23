@@ -93,7 +93,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 MainNavigationLinks(tunnel: tunnel)
             }
-            .navigationTitle("VK Turn Proxy")
+            .navigationTitle("WKB TURN")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $tunnel.captchaPending) {
                 if let urlStr = tunnel.captchaImageURL, let url = URL(string: urlStr) {

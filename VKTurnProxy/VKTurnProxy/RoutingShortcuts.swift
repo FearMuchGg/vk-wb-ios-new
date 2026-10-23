@@ -126,7 +126,7 @@ struct GetConnectionStatusIntent: AppIntent {
         // read, and answering "Disconnected" there would be a guess dressed as a
         // fact.
         guard let status = await TunnelManager.shared.liveStatus else {
-            throw RoutingIntentError.message("VK Turn Proxy не смог прочитать свою конфигурацию VPN.")
+            throw RoutingIntentError.message("WKB TURN не смог прочитать свою конфигурацию VPN.")
         }
         let text = ConnectionReport.text(for: status)
         // The value is what a shortcut branches on; the dialog is what a tapped

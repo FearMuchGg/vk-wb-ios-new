@@ -1302,7 +1302,7 @@ class TunnelManager: ObservableObject {
 
             let apply = { (m: NETunnelProviderManager) in
                 m.protocolConfiguration = proto
-                m.localizedDescription = "VK TURN Proxy"
+                m.localizedDescription = "WKB TURN"
                 m.isEnabled = true
             }
             apply(manager)
