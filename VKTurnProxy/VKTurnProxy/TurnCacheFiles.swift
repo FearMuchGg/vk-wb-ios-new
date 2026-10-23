@@ -122,12 +122,13 @@ enum AuthModeCacheGuard {
     }
 
     static func blockedReason(from last: String, to current: String, error: Error) -> String {
-        "The TURN credentials cached in \(label(last)) mode could not be deleted (\(error.localizedDescription)). "
-            + "Not connecting: the tunnel would reuse them in \(label(current)) mode. "
-            + "Try Settings → Reset TURN Cache, then Connect again."
+        "Не удалось удалить TURN-креды, сохранённые в прошлом подключении (\(label(last))). "
+            + "Причина: \(error.localizedDescription). "
+            + "Подключение не выполняется: туннель использовал бы их в текущем подключении (\(label(current))). "
+            + "Попробуйте: Настройки → Сбросить кеш TURN, затем подключитесь снова."
     }
 
     private static func label(_ mode: String) -> String {
-        mode == "cookie" ? "VK-account (cookie)" : "anonymous"
+        mode == "cookie" ? "аккаунт VK (cookie)" : "анонимный режим"
     }
 }

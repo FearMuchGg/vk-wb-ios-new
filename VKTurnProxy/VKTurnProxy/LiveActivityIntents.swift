@@ -49,7 +49,7 @@ final class LiveActivityActionRouter {
 /// disconnected would still be removed at the system's activity-lifetime cap.
 @available(iOS 17.0, *)
 struct DisconnectIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Disconnect"
+    static var title: LocalizedStringResource = "Отключить"
     // A control surface, not an automation — keep it out of Shortcuts/Spotlight.
     static var isDiscoverable: Bool = false
     init() {}
@@ -62,7 +62,7 @@ struct DisconnectIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 struct EnterPickerIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Choose a server"
+    static var title: LocalizedStringResource = "Выбрать сервер"
     static var isDiscoverable: Bool = false
     init() {}
     func perform() async throws -> some IntentResult {
@@ -73,7 +73,7 @@ struct EnterPickerIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 struct ExitPickerIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Cancel"
+    static var title: LocalizedStringResource = "Отмена"
     static var isDiscoverable: Bool = false
     init() {}
     func perform() async throws -> some IntentResult {
@@ -84,7 +84,7 @@ struct ExitPickerIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 struct NextPageIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "More servers"
+    static var title: LocalizedStringResource = "Другие серверы"
     static var isDiscoverable: Bool = false
     init() {}
     func perform() async throws -> some IntentResult {
@@ -105,10 +105,10 @@ struct NextPageIntent: LiveActivityIntent {
 /// the confirmation.
 @available(iOS 17.0, *)
 struct SetDirectIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Route around the tunnel"
+    static var title: LocalizedStringResource = "В обход туннеля"
     static var isDiscoverable: Bool = false
 
-    @Parameter(title: "Direct")
+    @Parameter(title: "Напрямую")
     var direct: Bool
 
     init() {}
@@ -122,10 +122,10 @@ struct SetDirectIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 struct SelectServerIntent: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Switch to server"
+    static var title: LocalizedStringResource = "Переключиться на сервер"
     static var isDiscoverable: Bool = false
 
-    @Parameter(title: "Server ID")
+    @Parameter(title: "ID сервера")
     var serverId: String
 
     init() {}

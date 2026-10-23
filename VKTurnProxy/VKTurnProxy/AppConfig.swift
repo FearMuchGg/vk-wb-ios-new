@@ -54,6 +54,34 @@ struct AppConfig: Codable {
     }
 }
 
+/// The three cred paths (anonymous VK calls / VK account cookies / WB account
+/// calls) as a GROUP, so a backup states which one the device was on instead of
+/// leaving a reader to infer it from two booleans that the app's UI
+/// (`CredsModePicker`, ContentView) keeps mutually exclusive.
+///
+/// Written ALONGSIDE the flat `vkAuth` / `wbAuth` / `wbCallee` fields, never
+/// instead of them: `applyConfig` reads this group first and falls back to the
+/// flat pair, the flat pair is what older builds' files carry, and
+/// ConnectionLink's `vkAuth` still speaks the flat form. All Optional, so a
+/// pre-group backup (no `modes` key at all) decodes unchanged.
+///
+/// Exactly ONE of the three is meant to be true — `BackupManager.resolveCredsMode`
+/// collapses a file that says otherwise, WB winning over VK.
+struct BackupModes: Codable {
+    /// The anonymous path was the active one — i.e. BOTH account flags were
+    /// off. Carries no value of its own, so a file that sets it *and* a flag is
+    /// self-contradictory and the flag wins.
+    var anonymous: Bool? = nil
+    /// VKAuth: the cred path that mints TURN creds from VK account cookies.
+    var vk: Bool? = nil
+    /// WBAuth: the cred path that mints TURN creds from a WB Chat instant call.
+    var wb: Bool? = nil
+    /// WBCallee: the numeric id of the SECOND WB account the instant call is
+    /// placed to. Not secret — the WB session cookies live in the Keychain and
+    /// are never part of a backup.
+    var wbCallee: String? = nil
+}
+
 /// Mirrors every @AppStorage in ContentView.swift / SettingsView. Keep
 /// JSON keys identical to the AppStorage keys so a future "edit the
 /// backup file in a text editor" workflow has obvious field names.
@@ -161,6 +189,27 @@ struct AppSettings: Codable {
     /// in the backup — they live in the Keychain (VKCookieStore). Optional +
     /// `var` so Codable decodes it (nil-preserve on import). Default nil.
     var vkAuth: Bool? = nil
+    /// WBAuth (UserDefaults key `WBAuth`): the WB cred path — TURN creds minted
+    /// from a short WB Chat call instead of a VK one. The THIRD state of the
+    /// main screen's `CredsModePicker`, and the reason this pair had to be
+    /// added: without them a backup could restore `VKAuth` but never the WB
+    /// half, so an export/import silently dropped the user back to anonymous
+    /// (or to VK) with their WB account still logged in.
+    /// Optional + `var` for the same contract as `vkAuth` above: an older
+    /// backup without the key decodes fine and leaves the device's own value
+    /// alone (nil-preserve), rather than forcing WB off.
+    var wbAuth: Bool? = nil
+    /// WBCallee (UserDefaults key `WBCallee`): the numeric id of the SECOND WB
+    /// account the instant call is placed to. A GLOBAL input of WB mode like
+    /// `vkLink` is for the VK path — not per-server. Not secret: the WB session
+    /// itself lives in the Keychain (WBSessionStore) and is never in a backup.
+    var wbCallee: String? = nil
+    /// The three cred paths as ONE group (see `BackupModes`). Written beside
+    /// the flat fields above and read with priority over them on import, so a
+    /// backup SAYS which mode the device was on instead of leaving it to be
+    /// inferred. Optional: nil means "this file predates the group", and the
+    /// importer falls back to the flat `vkAuth`/`wbAuth` pair.
+    var modes: BackupModes? = nil
     /// Live Activity master switch (Settings › Advanced, issue #64). A GLOBAL
     /// preference like vkAuth, so it round-trips in full backups — a setting
     /// silently lost on restore is its own debugging session. Optional + `var`

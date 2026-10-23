@@ -45,8 +45,8 @@ struct ConnectionLinkImporter: View {
         // DEVICE, which neither placement addresses.
         Color.clear
             .allowsHitTesting(false)
-            .alert("Import Connection Link?", isPresented: $showConfirm, presenting: pending) { link in
-                Button("Import", role: .destructive) {
+            .alert("Импортировать ссылку подключения?", isPresented: $showConfirm, presenting: pending) { link in
+                Button("Импортировать", role: .destructive) {
                     let msg = ConnectionLinkPrompt.apply(link)
                     // 🚨 The device has changed AND the user has seen it happen.
                     // Terminal here, in the button's own handler: if this view is
@@ -58,7 +58,7 @@ struct ConnectionLinkImporter: View {
                     resultMessage = msg
                     showResult = true
                 }
-                Button("Cancel", role: .cancel) {
+                Button("Отмена", role: .cancel) {
                     // 🚨 HERE, not in the dismissal hook. The hook runs on a view
                     // that survives to see `showConfirm` flip; a view destroyed
                     // in the same update never runs it, and the link would come
@@ -156,8 +156,8 @@ struct ConnectionLinkImporter: View {
 /// so the two presenters — this importer (tapped links) and SettingsView (pasted
 /// links) — cannot drift apart.
 enum ConnectionLinkPrompt {
-    static let importedTitle = "Connection Link Imported"
-    static let invalidTitle = "Connection Link Invalid"
+    static let importedTitle = "Ссылка подключения импортирована"
+    static let invalidTitle = "Ссылка подключения недействительна"
 
     /// What the user is about to get. Names what will be CREATED rather than
     /// what gets overwritten: since build 179 a link ADDS a named server and
@@ -165,9 +165,9 @@ enum ConnectionLinkPrompt {
     static func message(for link: ConnectionLink) -> String {
         let s = link.settings
         let created = ServerProfile(link: s)
-        let name = created.serverName.isEmpty ? "a new server" : "\"\(created.serverName)\""
+        let name = created.serverName.isEmpty ? "новый сервер" : "\"\(created.serverName)\""
         let extras = [
-            s.numConnections.map { "\($0) conns" },
+            s.numConnections.map { "\($0) соед." },
             s.dnsServers.map { "DNS \($0)" }
         ].compactMap { $0 }.joined(separator: ", ")
         let extrasText = extras.isEmpty ? "" : " (\(extras))"
@@ -181,33 +181,33 @@ enum ConnectionLinkPrompt {
             let prof = s.obfProfile ?? "rtpopus"
             let keys = s.privateKey != nil
             let vk = !s.vkLink.isEmpty
-            var text = "Add \(name) as SRTP-WRAP-S for \(s.peerAddress)\(extrasText)? "
-                     + "Sets the server, WRAP key, obf profile (\(prof)), Client-ID"
+            var text = "Добавить \(name) как SRTP-WRAP-S для \(s.peerAddress)\(extrasText)? "
+                     + "Задаёт сервер, ключ WRAP, профиль обфускации (\(prof)), Client-ID"
             if keys {
                 // Only what the section actually carried: an IPv6-only or
                 // absent Address leaves the profile's default in place.
-                var from = ["the WireGuard keys"]
-                if s.tunnelAddress != nil { from.append("tunnel address") }
+                var from = ["ключи WireGuard"]
+                if s.tunnelAddress != nil { from.append("адрес туннеля") }
                 if s.dnsServers != nil { from.append("DNS") }
-                text += " and " + listing(from) + " from the link, and makes it active."
-                if !vk { text += " The VK call link is NOT included — enter it manually." }
+                text += " и " + listing(from) + " из ссылки, и делает его активным."
+                if !vk { text += " Ссылка на звонок VK НЕ входит в бекап — введите её вручную." }
                 if s.tunnelAddress == nil {
-                    text += " The link's WireGuard section has no IPv4 address — check the tunnel address in the server's settings."
+                    text += " В разделе WireGuard этой ссылки нет IPv4-адреса — проверьте адрес туннеля в настройках сервера."
                 }
             } else if !vk {
-                text += ", and makes it active. WireGuard keys and the VK call link are NOT included — enter them manually."
+                text += ", и делает его активным. Ключи WireGuard и ссылка на звонок VK НЕ входят в бекап — введите их вручную."
             } else {
-                text += ", and makes it active. WireGuard keys are NOT included — enter them manually."
+                text += ", и делает его активным. Ключи WireGuard НЕ входят в бекап — введите их вручную."
             }
-            if vk { text += " The VK call link is global and will be updated." }
+            if vk { text += " Ссылка на звонок VK общая для всех серверов и будет обновлена." }
             if s.wgConfUnreadable == true {
-                text += " The link's WireGuard section could not be read (no usable key pair) — enter the keys manually."
+                text += " Раздел WireGuard в ссылке не удалось прочитать (нет пригодной пары ключей) — укажите ключи вручную."
             }
             // wg-quick would set these as search domains; iOS gets addresses only.
             let search = (s.dnsSearchDomainsIgnored ?? []).prefix(8)
                 .map { String($0.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }.prefix(64)) }.filter { !$0.isEmpty }
             if !search.isEmpty {
-                text += " DNS search domains in the link (\(search.joined(separator: ", "))) are not supported and were ignored."
+                text += " Домены поиска DNS в ссылке (\(search.joined(separator: ", "))) не поддерживаются и были пропущены."
             }
             // The link's WireGuard section may be an AmneziaWG conf (free-turn's
             // default backend): the keys are the same protocol, the obfuscation
@@ -218,10 +218,10 @@ enum ConnectionLinkPrompt {
             let awgNames = (s.awgWireParametersIgnored ?? []).prefix(16)
                 .map { String($0.filter { $0.isLetter || $0.isNumber }.prefix(24)) }.filter { !$0.isEmpty }
             let awg = awgNames.isEmpty ? "" :
-                " Note: the WireGuard section is an AmneziaWG config (\(awgNames.joined(separator: ", "))); "
-                + "this app speaks plain WireGuard and cannot use those settings — the tunnel will not connect "
-                + "to a server that enforces them. Use these keys with an AmneziaWG client, or ask the server's "
-                + "admin for a plain-WireGuard peer."
+                " Примечание: раздел WireGuard — это конфиг AmneziaWG (\(awgNames.joined(separator: ", "))); "
+                + "это приложение работает с обычным WireGuard и не может использовать эти параметры — туннель не подключится "
+                + "к серверу, который их требует. Используйте эти ключи в клиенте AmneziaWG или попросите "
+                + "администратора сервера выдать обычного WireGuard-пира."
             text += awg
             return text
         }
@@ -229,16 +229,16 @@ enum ConnectionLinkPrompt {
         // tunnel's only key, so there is no forward secrecy on this transport.
         if created.useCsqtt {
             let dev = (s.csqttDeviceID ?? "").isEmpty
-                ? "A Device ID will be generated; if the server already binds this password to a device, "
-                  + "enter that Device ID in the server's settings. "
-                : "Device ID \(s.csqttDeviceID ?? "") from the link. "
-            return "Add \(name) as csqtt for \(s.peerAddress)\(extrasText) and make it active? "
-                 + "The server assigns the tunnel address and DNS. \(dev)Note: csqtt has no key exchange — "
-                 + "the password is the tunnel's only key, so recorded traffic can be decrypted by "
-                 + "anyone who learns it later (no forward secrecy)."
+                ? "Device ID будет сгенерирован; если сервер уже привязал этот пароль к устройству, "
+                  + "укажите тот Device ID в настройках сервера. "
+                : "Device ID \(s.csqttDeviceID ?? "") из ссылки. "
+            return "Добавить \(name) как csqtt для \(s.peerAddress)\(extrasText) и сделать его активным? "
+                 + "Адрес туннеля и DNS назначает сервер. \(dev)Примечание: в csqtt нет обмена ключами — "
+                 + "пароль является единственным ключом туннеля, поэтому записанный трафик сможет расшифровать "
+                 + "любой, кто узнает пароль позже (нет прямой секретности)."
         }
-        return "Add \(name) [\(created.modeLabel)] for \(s.peerAddress)\(extrasText) and make it "
-             + "active? Your existing servers are kept; the VK call link is global and will be updated."
+        return "Добавить \(name) [\(created.modeLabel)] для \(s.peerAddress)\(extrasText) и сделать "
+             + "его активным? Существующие серверы сохранятся; ссылка на звонок VK общая для всех серверов и будет обновлена."
     }
 
     /// Applies the link and returns the message to show afterwards — with the
@@ -246,7 +246,7 @@ enum ConnectionLinkPrompt {
     /// " 2", which the confirmation could not know).
     static func apply(_ link: ConnectionLink) -> String {
         let created = BackupManager.applyConnectionLink(link)
-        return "Added \"\(created.serverName)\" [\(created.modeLabel)] and made it active. Reconnect to use it."
+        return "Добавлен \"\(created.serverName)\" [\(created.modeLabel)] и сделан активным. Переподключитесь, чтобы его использовать."
     }
 
     /// "a", "a and b", "a, b and c".
@@ -254,7 +254,7 @@ enum ConnectionLinkPrompt {
         switch items.count {
         case 0: return ""
         case 1: return items[0]
-        default: return items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
+        default: return items.dropLast().joined(separator: ", ") + " и " + items[items.count - 1]
         }
     }
 }

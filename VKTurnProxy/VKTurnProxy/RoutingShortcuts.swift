@@ -13,8 +13,8 @@ import AppIntents
 /// `TunnelManager` directly, so there is no half of a hookup to be missing.
 @available(iOS 16.0, *)
 struct SetDirectRoutingIntent: AppIntent {
-    static var title: LocalizedStringResource = "Set VPN Bypass"
-    static var description = IntentDescription("Routes traffic around the tunnel, or puts it back through it. Requires a running connection; this does not connect or disconnect.")
+    static var title: LocalizedStringResource = "Обход VPN"
+    static var description = IntentDescription("Пускать трафик в обход туннеля или вернуть его обратно в туннель. Требуется активное подключение; сам этот интент не подключает и не отключает.")
     /// Automations fire while the user is opening something else; do not yank
     /// them into this app to do it.
     static var openAppWhenRun: Bool = false
@@ -27,14 +27,14 @@ struct SetDirectRoutingIntent: AppIntent {
     /// i.e. a security decision nobody made.)*
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-    @Parameter(title: "Bypass VPN")
+    @Parameter(title: "Обход VPN")
     var direct: Bool
 
     init() {}
     init(direct: Bool) { self.direct = direct }
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Set VPN bypass to \(\.$direct)")
+        Summary("Обход VPN: \(\.$direct)")
     }
 
     func perform() async throws -> some IntentResult {
@@ -98,8 +98,8 @@ enum RoutingIntentError: Swift.Error, CustomLocalizedStringResourceConvertible {
 /// carries the first question and not the second.
 @available(iOS 16.0, *)
 struct GetConnectionStatusIntent: AppIntent {
-    static var title: LocalizedStringResource = "Get Connection Status"
-    static var description = IntentDescription("Returns Connected or Disconnected. Connected means a VPN session exists — it does not confirm that traffic is crossing it.")
+    static var title: LocalizedStringResource = "Статус подключения"
+    static var description = IntentDescription("Возвращает Connected или Disconnected. Connected означает, что VPN-сессия существует, но не подтверждает, что трафик идёт через неё.")
     static var openAppWhenRun: Bool = false
 
     /// ⚖️ STATED, not inherited. Unlike the bypass action this only READS, and
@@ -126,7 +126,7 @@ struct GetConnectionStatusIntent: AppIntent {
         // read, and answering "Disconnected" there would be a guess dressed as a
         // fact.
         guard let status = await TunnelManager.shared.liveStatus else {
-            throw RoutingIntentError.message("VK Turn Proxy could not read its VPN configuration.")
+            throw RoutingIntentError.message("VK Turn Proxy не смог прочитать свою конфигурацию VPN.")
         }
         let text = ConnectionReport.text(for: status)
         // The value is what a shortcut branches on; the dialog is what a tapped
@@ -144,20 +144,20 @@ struct RoutingAppShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: SetDirectRoutingIntent(direct: true),
-            phrases: ["Bypass the VPN in \(.applicationName)"],
-            shortTitle: "Bypass VPN",
+            phrases: ["Обойти VPN в \(.applicationName)"],
+            shortTitle: "Обход VPN",
             systemImageName: "arrow.uturn.forward"
         )
         AppShortcut(
             intent: SetDirectRoutingIntent(direct: false),
-            phrases: ["Route through the VPN in \(.applicationName)"],
-            shortTitle: "Use VPN",
+            phrases: ["Пустить трафик через VPN в \(.applicationName)"],
+            shortTitle: "Через VPN",
             systemImageName: "lock.shield"
         )
         AppShortcut(
             intent: GetConnectionStatusIntent(),
-            phrases: ["Is \(.applicationName) connected"],
-            shortTitle: "Connection Status",
+            phrases: ["Подключён ли \(.applicationName)"],
+            shortTitle: "Статус подключения",
             systemImageName: "antenna.radiowaves.left.and.right"
         )
     }

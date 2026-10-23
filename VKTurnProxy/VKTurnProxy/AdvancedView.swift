@@ -84,9 +84,9 @@ struct AdvancedView: View {
             VStack(spacing: 16) {
                 GlassCard(
                     title: "Live Activity",
-                    footer: "Shows the connection state and the active server on the Lock Screen, and in the Dynamic Island on iPhone 14 Pro and later. On iOS 17+ it also gets buttons to disconnect and to switch server without opening the app. Requires iOS 16.2 or later. Off by default.\n\nSession time in the collapsed island widens it, so iOS hides part of the status bar — on cellular the network-type label, on Wi-Fi the signal indicator. The clock is always shown on the Lock Screen card and in the expanded island, where there is room for it."
+                    footer: "Показывает состояние подключения и активный сервер на экране блокировки и в Dynamic Island на iPhone 14 Pro и новее. На iOS 17+ появляются кнопки, чтобы отключиться и сменить сервер, не открывая приложение. Требуется iOS 16.2 или новее. По умолчанию выключено.\n\nВремя сессии в свёрнутом острове расширяет его, поэтому iOS скрывает часть строки состояния — на сотовой сети подпись типа сети, на Wi-Fi индикатор сигнала. На карточке экрана блокировки и в развёрнутом острове время показывается всегда, там для него есть место."
                 ) {
-                    Toggle("Enable", isOn: $liveActivityEnabled)
+                    Toggle("Включить", isOn: $liveActivityEnabled)
                         // Apply immediately rather than at the next status change:
                         // turning it OFF must remove a card that is on screen
                         // right now, and turning it ON should show one while the
@@ -99,7 +99,7 @@ struct AdvancedView: View {
 
                     Divider()
 
-                    Toggle("Session time in collapsed island", isOn: $liveActivityCompactClock)
+                    Toggle("Время сессии в свёрнутом острове", isOn: $liveActivityCompactClock)
                         // Nothing to configure while the feature itself is off,
                         // and a live switch that changes nothing invites a bug
                         // report.
@@ -113,10 +113,10 @@ struct AdvancedView: View {
                 }
 
                 GlassCard(
-                    title: "Tunnel",
-                    footer: "Size of the largest packet the tunnel carries. Automatic uses \(TunnelMTU.standard); on SRTP-WRAP-A servers automatic means the server's own value, and setting it here overrides that.\n\nLower it (try \(TunnelMTU.standard - 64)) if the tunnel connects but large transfers stall — that is the usual sign that packets are too big for the network's path.\n\nThis setting is for making a difficult network work, not for going faster.\n\nAllowed range \(TunnelMTU.minimum)–\(TunnelMTU.maximum). Applied on the next connect."
+                    title: "Туннель",
+                    footer: "Размер самого крупного пакета, который несёт туннель. «Автоматически» использует \(TunnelMTU.standard); на серверах SRTP-WRAP-A «автоматически» означает значение самого сервера, а установка здесь его переопределяет.\n\nУменьшите его (попробуйте \(TunnelMTU.standard - 64)), если туннель подключается, но большие передачи замирают — это обычный признак того, что пакеты слишком велики для пути в сети.\n\nЭта настройка нужна, чтобы заставить работать сложную сеть, а не чтобы ускориться.\n\nДопустимый диапазон \(TunnelMTU.minimum)–\(TunnelMTU.maximum). Применяется при следующем подключении."
                 ) {
-                    Toggle("Set MTU manually", isOn: mtuIsManual)
+                    Toggle("Задать MTU вручную", isOn: mtuIsManual)
 
                     // Shown only while manual: a disabled stepper displaying the
                     // sentinel would have to render "0", which is not a size.
@@ -135,10 +135,10 @@ struct AdvancedView: View {
                 }
 
                 GlassCard(
-                    title: "DIRECT",
-                    footer: "Sends this device's traffic straight out, while the connections to VK stay up — so switching back is instant instead of rebuilding the whole tunnel. Useful for an app or a site that refuses to work through a proxy.\n\nSwitching takes about half a second, and one packet may be lost.\n\n⚠️ While this is on, the \"all traffic through the tunnel\" protection is off: if the tunnel drops, traffic keeps flowing outside it. Reconnecting always returns to the normal mode.\n\nAvailable only while connected."
+                    title: "НАПРЯМУЮ",
+                    footer: "Отправляет трафик этого устройства напрямую, пока соединения с VK остаются — поэтому возврат занимает мгновение вместо пересборки всего туннеля. Полезно для приложения или сайта, который отказывается работать через прокси.\n\nПереключение занимает около половины секунды, и один пакет может потеряться.\n\n⚠️ Пока это включено, защита «весь трафик через туннель» выключена: если туннель упадёт, трафик продолжит идти мимо него. Переподключение всегда возвращает обычный режим.\n\nДоступно только в состоянии «подключено»."
                 ) {
-                    Toggle("Send traffic around the tunnel", isOn: Binding(
+                    Toggle("Пускать трафик мимо туннеля", isOn: Binding(
                         get: { tunnel.directMode },
                         set: { on in Task { await tunnel.setDirectMode(on, from: .advancedSwitch) } }
                     ))
@@ -162,15 +162,15 @@ struct AdvancedView: View {
                 }
 
                 GlassCard(
-                    title: "Uplink",
-                    footer: "Spaces this device's uploads across the relay connections instead of sending them in bursts, so the relay's own rate limit stops cutting them.\n\nMeasured here on 30 connections under real traffic: upload 30 → 47 Mbit/s and uplink packet loss 2% → 0.06%, with download and idle ping unchanged. The cost is response time while the upload is saturated — about 60 ms more, against roughly 470 ms that this phone's cellular link adds under the same load.\n\nOff by default. Takes effect immediately, on a tunnel that is already connected."
+                    title: "Исходящий канал",
+                    footer: "Распределяет исходящий трафик этого устройства по соединениям с релеем вместо отправки пачками, чтобы собственный лимит скорости релея перестал его срезать.\n\nЗамерено здесь на 30 соединениях под реальным трафиком: исходящая 30 → 47 Мбит/с, потери пакетов на исходящем канале 2% → 0,06%, загрузка и пинг в простое не изменились. Цена — время отклика, пока исходящий канал загружен: примерно на 60 мс больше против примерно 470 мс, которые сотовая сеть этого телефона добавляет под той же нагрузкой.\n\nПо умолчанию выключено. Действует сразу, на уже подключённом туннеле."
                 ) {
                     // 🎯 ONE Int KEY, NOT A BOOL, and the binding is what makes a
                     // rate look like a switch. The stored value IS the rate handed
                     // to Go, where 0 is literally how "off" is spelled — so there
                     // is no second value that can disagree with this one. A Bool
                     // key read back as an integer would mean 1 KiB/s.
-                    Toggle("Pace the uplink", isOn: Binding(
+                    Toggle("Сглаживать исходящий канал", isOn: Binding(
                         get: { uplinkPaceKiB != UplinkPace.off },
                         set: { uplinkPaceKiB = $0 ? UplinkPace.onKiB : UplinkPace.off }
                     ))
@@ -184,17 +184,17 @@ struct AdvancedView: View {
                 }
 
                 GlassCard(
-                    title: "Diagnostics",
-                    footer: "Skips the captcha-free path VK Calls uses, so getting credentials falls through to the older flow that has to solve a captcha. That solver never runs otherwise, which is exactly why it is hard to test.\n\nLeave this off. On, connecting is slower, can fail where it would have succeeded, and repeated attempts may get the captcha refused for a while. Applied on the next connect."
+                    title: "Диагностика",
+                    footer: "Пропускает путь без капчи, который использует VK Calls, поэтому получение кредов переходит на старый сценарий с решением капчи. Иначе этот механизм никогда не запускается — именно поэтому его трудно проверять.\n\nОставьте выключенным. При включении подключение идёт медленнее, может отказать там, где прежде проходило, а из-за повторных попыток капчу могут на время объявить отклонённой. Применяется при следующем подключении."
                 ) {
-                    Toggle("Force legacy captcha path", isOn: $forceLegacyCaptcha)
+                    Toggle("Принудительный старый путь капчи", isOn: $forceLegacyCaptcha)
                 }
 
                 GlassCard(
-                    title: "Logging",
-                    footer: "Writes the memory and queue lines once a second instead of once every ten — the resolution needed to see what happens inside a single second of a transfer. Takes effect immediately, on a tunnel that is already connected.\n\nLeave it off for everyday use: the log fills about ten times faster, so it starts discarding its oldest entries after roughly half a day instead of several. Turn it on for a measurement, then off."
+                    title: "Журнал",
+                    footer: "Пишет строки о памяти и очередях раз в секунду вместо раза в десять секунд — такое разрешение нужно, чтобы увидеть, что происходит внутри одной секунды передачи. Действует сразу, на уже подключённом туннеле.\n\nОставьте выключенным для повседневного использования: журнал заполняется примерно в десять раз быстрее и начинает отбрасывать самые старые записи уже примерно через полсуток вместо нескольких. Включайте на время замера, потом выключайте."
                 ) {
-                    Toggle("Detailed log every second", isOn: $memstatsFastTicks)
+                    Toggle("Подробный журнал каждую секунду", isOn: $memstatsFastTicks)
                         // Pushed to a running tunnel instead of waiting for the
                         // next connect: the reason to reach for this is usually
                         // "the next few minutes are worth recording", and

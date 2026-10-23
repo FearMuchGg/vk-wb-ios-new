@@ -727,9 +727,9 @@ do {
     let picker = source("VKTurnProxy/VKTurnProxy/SpeedTestServerPicker.swift")
     let list = SpeedTestServerList(servers: [], fetchedOn: .throughVPN)
 
-    check(list.header(now: .throughVPN) == "Servers near your EXIT",
+    check(list.header(now: .throughVPN) == "Серверы рядом с вашей ТОЧКОЙ ВЫХОДА",
           "a fresh list names the exit's neighbourhood")
-    check(list.header(now: .vpnOff).contains("before the route changed"),
+    check(list.header(now: .vpnOff).contains("до смены маршрута"),
           "a stale list says so")
     // 🚨 THE DISCRIMINATING CASE, and the reason this check exists at all: the
     // rows were fetched through the tunnel, we are now looking at them with the
@@ -737,16 +737,16 @@ do {
     // not where the device is now. An earlier version of this section only
     // asserted the "before the route changed" suffix, which comes from isStale;
     // it stayed GREEN when header() was rewired to branch on `now`.
-    check(list.header(now: .vpnOff).contains("near your EXIT"),
+    check(list.header(now: .vpnOff).contains("ТОЧКОЙ ВЫХОДА"),
           "🚨 a stale header describes the ROWS' neighbourhood, not the current one")
     check(SpeedTestServerList(servers: [], fetchedOn: .vpnOff)
-            .header(now: .throughVPN).contains("near you")
+            .header(now: .throughVPN).contains("рядом с вами")
           && !SpeedTestServerList(servers: [], fetchedOn: .vpnOff)
-            .header(now: .throughVPN).contains("EXIT"),
+            .header(now: .throughVPN).contains("ВЫХОДА"),
           "🚨 and the same the other way round — a list fetched off-VPN never claims the exit")
     check(list.staleNotice(now: .vpnOff) != nil && list.staleNotice(now: .throughVPN) == nil,
           "the notice appears only when the rows and the route disagree")
-    check(list.staleNotice(now: .vpnOff)?.contains("pinned server is unaffected") == true,
+    check(list.staleNotice(now: .vpnOff)?.contains("закреплённый сервер не изменится") == true,
           "🚨 and it does NOT clear the pin — pinning one id across tunnel states is the " +
           "only thing that makes a VPN-on/off pair comparable")
     check(picker.contains("runner.serverList?.header(now: livePath)"),
@@ -858,7 +858,7 @@ do {
     let body = poll.map { String(runner[$0.lowerBound...].prefix(1400)) } ?? ""
     check(body.contains("catch"),
           "🚨 a decode failure is caught")
-    check(body.contains("built from different versions"),
+    check(body.contains("собраны из разных версий"),
           "🚨 and reported as what it is — the app and the engine disagreeing about the wire")
 }
 
@@ -1023,7 +1023,7 @@ do {
     check(picker.contains("runner.searchServers(query)"),
           "🚨 and the picker offers it — otherwise a server outside the nearby list is " +
           "unreachable however it is spelled")
-    check(picker.contains("NOT necessarily near you"),
+    check(picker.contains("НЕ обязательно рядом с вами"),
           "search results are kept apart from the nearby list and say so")
 }
 
@@ -1087,7 +1087,7 @@ do {
           "🚨 nor its loading flag, which would hide the list behind the wrong spinner")
     // Fragment only: the source contains a string interpolation, which cannot be
     // written literally here without becoming one.
-    check(picker.contains("Search for ") && picker.contains("failed:"),
+    check(picker.contains("Поиск по запросу") && picker.contains("не удался:"),
           "and the search reports its own failure, naming its own query")
     check(picker.contains("runner.searchServers(query)"),
           "🚨 'Search again' retries the SEARCH, not the nearby-list fetch")
@@ -1125,7 +1125,7 @@ do {
           "on the same route the latencies stand and nothing is said")
     check(onVPN.latencyNotice(now: .directMode) != nil,
           "🚨 after the route changes the latencies are disclaimed — they describe the old path")
-    check(onVPN.latencyNotice(now: .directMode)?.contains("Through VPN") == true,
+    check(onVPN.latencyNotice(now: .directMode)?.contains("Через VPN") == true,
           "and the notice names the route they WERE measured on")
 
     // Nothing measured, nothing to disclaim.
@@ -1600,7 +1600,7 @@ do {
     check(!logs.contains("a writer overwrote part of a line"),
           "🚨 the banner no longer asserts an overwrite — 2f18b1a established a different "
           + "cause, and a banner that names one sends the next reader to the wrong file")
-    check(logs.contains("names the writer"),
+    check(logs.contains("и указывает на источник записи"),
           "it points at the evidence (the raw export and the text around each U+FFFD) instead")
 }
 
@@ -1718,7 +1718,7 @@ do {
     check(abs((slow.warmupSec + slow.windowSec + slow.guardSec + slow.cleanupSec) - slow.actualSec) < 0.01,
           "the four parts account for the whole phase")
 
-    check(view.contains("backlogTailBytes") && view.contains("still in flight when the window closed"),
+    check(view.contains("backlogTailBytes") && view.contains("ещё в полёте на момент закрытия окна"),
           "🚨 and it EXPLAINS a shortfall the in-flight chunks account for, instead of showing a "
           + "bare 93.9% whose reason lives only in a log and a memory file")
     check(!view.contains("never confirmed") && !view.contains("cancelled"),
@@ -1760,7 +1760,7 @@ do {
     let inside = SpeedTestPathTrace.over(window, observations: [
         obs(0, .throughVPN), obs(20, .directMode),
     ])
-    check(!inside.isAttributable && inside.label.contains("PATH CHANGED"),
+    check(!inside.isAttributable && inside.label.contains("МАРШРУТ СМЕНИЛСЯ"),
           "🚨 a change INSIDE the window flags the result")
 
     // AFTER the close, before the terminal poll: the engine is unwinding, the
@@ -1785,7 +1785,7 @@ do {
     // when it opened is what the bytes were measured on.
     let quiet = SpeedTestPathTrace.over(window, observations: [obs(0, .vpnOff)])
     check(quiet.isAttributable && quiet.label == SpeedTestPath.vpnOff.rawValue,
-          "the state in force at the open is carried, or a quiet run reads as 'path unknown'")
+          "the state in force at the open is carried, or a quiet run reads as 'маршрут неизвестен'")
 
     // And the boundaries come from the ENGINE's phases, spanning both of them.
     var down = SpeedTestPhase(); down.windowStartedAt = 1_000_005; down.windowClosedAt = 1_000_035
@@ -1843,8 +1843,8 @@ do {
           + "leave by two routes")
 
     // 🚨 P2: the label describes the interval it is now computed over.
-    check(insideAPhase.label.contains("DURING THE MEASUREMENT")
-          && !insideAPhase.label.contains("DURING THE RUN"),
+    check(insideAPhase.label.contains("ВО ВРЕМЯ ЗАМЕРА")
+          && !insideAPhase.label.contains("ВО ВРЕМЯ ПРОГОНА"),
           "🚨 the label says DURING THE MEASUREMENT — it stopped meaning 'the run' one build ago "
           + "and a sentence that lags its own rule is how the next reader is misled")
 
@@ -1948,19 +1948,19 @@ do {
           + "string is matched exactly, not merely present")
 
     let bad = unentitled.vpnPermissionDiagnosis()
-    check(bad.contains("packet-tunnel-provider") && bad.contains("CANNOT create a VPN configuration"),
+    check(bad.contains("packet-tunnel-provider") && bad.contains("НЕ МОЖЕТ создать VPN-конфигурацию"),
           "🚨 the unentitled diagnosis names the missing entitlement, not just the symptom")
-    check(bad.contains("TestFlight") && bad.contains("DELETE THIS APP FIRST"),
+    check(bad.contains("TestFlight") && bad.contains("СНАЧАЛА УДАЛИТЕ ЭТО ПРИЛОЖЕНИЕ"),
           "🚨 …and it says what to DO, including the install trap that would otherwise read as "
           + "\"An error occurred while installing\"")
     check(bad.contains("4FN8R4RQZT"),
           "🚨 …and it names the signer, so the report identifies the build without a Mac")
 
     let good = entitled.vpnPermissionDiagnosis()
-    check(good.contains("did NOT come from how the IPA was signed"),
+    check(good.contains("отказ пришёл НЕ от того, как подписана IPA"),
           "🚨 an ENTITLED build is not accused of a signing problem — the refusal came from "
           + "elsewhere and re-signing would not help")
-    check(good.contains("VPN & Device Management") && good.contains("supervised"),
+    check(good.contains("VPN и управление устройством") && good.contains("MDM"),
           "🚨 …and it names the causes that DO produce this on an entitled build")
     // 🚨 Written after my own first draft lowercased the whole signer line. A
     // team identifier is case-significant and is what a reader compares against
@@ -1974,14 +1974,14 @@ do {
 
     let unreadable = AppEntitlements(error: "no XML entitlements blob in code signature")
     let unknown = unreadable.vpnPermissionDiagnosis()
-    check(unknown.contains("cannot say whether"),
+    check(unknown.contains("нельзя сказать"),
           "🚨 an unreadable signature says it CANNOT TELL — it must claim neither presence nor "
           + "absence, which is the shape build 338 had to fix on `confirmed`")
-    check(!unknown.contains("CANNOT create a VPN configuration"),
+    check(!unknown.contains("НЕ МОЖЕТ создать VPN-конфигурацию"),
           "🚨 …and specifically does not report the unentitled verdict")
 
     // The headline is what the SCREEN shows; the diagnosis is what the LOG gets.
-    check(unentitled.vpnPermissionHeadline().contains("without the VPN entitlement"),
+    check(unentitled.vpnPermissionHeadline().contains("без права на VPN"),
           "the one-line headline carries the cause")
     check(unentitled.vpnPermissionHeadline().count < 130,
           "🚨 …and stays one line — the status area is a centered caption, and a wall of red "
@@ -1990,7 +1990,7 @@ do {
     // 🚨 And the WIRING: a diagnosis nothing calls is worth nothing. Build 339's
     // sabotage passed every test in its file because only the CALL SITE was gone.
     let tm = codeWithoutComments("VKTurnProxy/VKTurnProxy/TunnelManager.swift")
-    check(tm.contains("errorMessage = Self.failureText(\"Failed to load VPN config\", error)"),
+    check(tm.contains("errorMessage = Self.failureText(\"Не удалось загрузить VPN-конфигурацию\", error)"),
           "🚨 the LOAD failure — the launch-time message a user screenshots — is classified "
           + "rather than published bare")
     check(tm.contains("errorMessage = Self.connectFailure(error)"),
@@ -2060,7 +2060,7 @@ do {
     // An unreadable signature must not be read as "unentitled".
     check(verdict(ne(NEVPNErrorDomain, NEVPNError.configurationReadWriteFailed.rawValue), unreadable)
           == .diagnose
-          && unreadable.vpnPermissionDiagnosis().contains("cannot say whether"),
+          && unreadable.vpnPermissionDiagnosis().contains("нельзя сказать"),
           "🚨 an unreadable signature is diagnosed but claims nothing — hasPacketTunnelProvider "
           + "is false there without that meaning the entitlement is absent")
 
@@ -2107,9 +2107,9 @@ do {
     check(tm.contains("VPNConfigFailure.classify(ns, entitlements: ent)"),
           "🚨 TunnelManager asks the classifier rather than re-deciding — three of these bugs "
           + "were a caller disagreeing with the rule it had already been given")
-    check(tm.contains("errorMessage = Self.failureText(\"Failed to load VPN config\", error)")
+    check(tm.contains("errorMessage = Self.failureText(\"Не удалось загрузить VPN-конфигурацию\", error)")
           && tm.contains("failureText(nil, error)")
-          && tm.contains("directModeError = Self.failureText(\"Could not switch routing\", error)"),
+          && tm.contains("directModeError = Self.failureText(\"Не удалось сменить маршрутизацию\", error)"),
           "🚨 all FOUR NE call sites route through it — load, connect, the Live Activity switch, "
           + "and setDirectMode, which the previous check could not see because it was scoped to "
           + "`errorMessage =`")
@@ -2286,7 +2286,7 @@ do {
               "🚨 a Disconnect tapped in one cycle does not caption a death in the next — the intent is keyed on the generation")
         check(!s.mayPublish(fetchedUnder: old, messageNow: nil),
               "…and the old cycle's answer is dropped as before")
-        check(DisconnectReasonGate.cancelledByUserText == "Connection cancelled by the user",
+        check(DisconnectReasonGate.cancelledByUserText == "Подключение отменено пользователем",
               "the notice's text — what the user asked for, and what the binary check greps")
         check(DisconnectReasonGate.stoppedDuringStartDomain == "VKTurnProxy"
               && DisconnectReasonGate.stoppedDuringStartCode == 3,
@@ -2605,9 +2605,9 @@ do {
               "…while a live login enables it with no caption")
         let whyNone = VKCallCreationGate.reason(none) ?? ""
         let whyExpired = VKCallCreationGate.reason(expired) ?? ""
-        check(whyNone.contains("Unavailable without a saved VK login") && whyNone.contains("VK Account Auth") && whyNone.contains("switched back"),
+        check(whyNone.contains("Недоступно: нет сохранённого входа в VK") && whyNone.contains("Вход в VK") && whyNone.contains("переключить обратно"),
               "🚨 the caption says WHY and HOW: no saved login, log in under Settings → VK Account Auth, the mode may be switched back")
-        check(whyExpired.contains("expired") && whyExpired.contains("VK Account Auth"),
+        check(whyExpired.contains("истёк") && whyExpired.contains("Вход в VK"),
               "…and names the expiry when that is the reason")
         let gateSrc = codeWithoutComments("VKTurnProxy/VKTurnProxy/VKCallCreationGate.swift")
         check(!gateSrc.contains("vkAuthEnabled") && gateSrc.contains("static func state(loginExpiry: Date?, now: Date = Date()) -> State"),
@@ -2683,9 +2683,9 @@ do {
         if case .stopAndWait(let r) = P.decide(transport: .csqtt, entry: .directRepair, probe: .captcha) { whyRepair = r }
         check(!whyPicker.isEmpty && !whyRepair.isEmpty,
               "🚨 csqtt + a captcha on the probe → stop and wait for Connect, from the picker and from the repair alike")
-        check(whyPicker.contains("Switching to “Sel1-csqtt”") && whyPicker.contains("csqtt cannot show") && whyPicker.contains("press Connect"),
+        check(whyPicker.contains("Переключение на “Sel1-csqtt”") && whyPicker.contains("csqtt не может показать") && whyPicker.contains("«Подключить»"),
               "🚨 the picker's reason names the server, the transport's limit and the way out")
-        check(whyRepair.contains("Restoring the tunnel") && whyRepair.contains("press Connect"),
+        check(whyRepair.contains("Восстановление туннеля") && whyRepair.contains("«Подключить»"),
               "…and the repair's names the repair")
         // The wiring.
         var probeTyped = false
@@ -2711,7 +2711,7 @@ do {
             }
         }
         check(refusal, "🚨 the switch asks the policy after the probe and, on stop-and-wait, sets the reason, releases the card's hold and returns BEFORE any start — the transport from the profile")
-        check(tm.contains("if case .refusedUnseeded(let why) = outcome {") && tm.contains("could not be rebuilt from here"),
+        check(tm.contains("if case .refusedUnseeded(let why) = outcome {") && tm.contains("не удалось пересобрать туннель"),
               "🚨 the DIRECT repair reads the outcome and does not claim a rebuilt tunnel after a refused start")
         check(tm.contains("csqtt start without a seed refused"),
               "…and the refusal is logged (the phone's signature)")
@@ -2929,7 +2929,7 @@ do {
             if case .blocked(let why) = a1 { blockedText = why }
             check(!blockedText.isEmpty && stored == "cookie",
                   "🚨 a cache that SURVIVED the reset blocks the connect and the marker stays on the OLD mode (stored=\(stored ?? "nil"))")
-            check(blockedText.contains("VK-account (cookie)") && blockedText.contains("anonymous") && blockedText.contains("permission denied") && blockedText.contains("Reset TURN Cache"),
+            check(blockedText.contains("аккаунт VK (cookie)") && blockedText.contains("анонимный режим") && blockedText.contains("Подключение не выполняется") && blockedText.contains("Сбросить кеш TURN"),
                   "…and the reason names both modes, the failure and the way out")
             let a2 = connectAnon()
             var stillBlocked = false
@@ -3302,16 +3302,16 @@ do {
     let beta = NamedServer(id: UUID(), name: "Beta")
 
     let idle = SessionServerLabel.caption(status: .disconnected, session: nil, selected: beta)
-    check(idle.subtitle == "Server: Beta" && idle.cardName == "Beta" && idle.pendingSelection == nil,
+    check(idle.subtitle == "Сервер: Beta" && idle.cardName == "Beta" && idle.pendingSelection == nil,
           "with nothing running, the screen names the SELECTED server and says nothing else")
 
     let agreeing = SessionServerLabel.caption(status: .connected, session: alpha, selected: alpha)
-    check(agreeing.subtitle == "Connected to Alpha" && agreeing.pendingSelection == nil,
+    check(agreeing.subtitle == "Подключено к Alpha" && agreeing.pendingSelection == nil,
           "a session whose server is still the selected one reads exactly as before")
 
     // 🚨 THE CASE THE TYPE EXISTS FOR.
     let diverged = SessionServerLabel.caption(status: .connected, session: alpha, selected: beta)
-    check(diverged.subtitle == "Connected to Alpha",
+    check(diverged.subtitle == "Подключено к Alpha",
           "🚨 an import that switches the selection under a LIVE tunnel does not rename what is "
           + "connected — the session runs what it was started with")
     check(diverged.cardName == "Alpha",
@@ -3325,10 +3325,10 @@ do {
           + "selection here is the very claim being prevented")
 
     check(SessionServerLabel.caption(status: .connecting, session: beta, selected: beta).subtitle
-            == "Connecting to Beta",
+            == "Подключение к Beta",
           "a starting session names the server it is starting")
     check(SessionServerLabel.caption(status: .disconnecting, session: alpha, selected: beta).subtitle
-            == "Server: Beta",
+            == "Сервер: Beta",
           "…and a session on its way out stops claiming to be connected")
 
     // 🚨 SAME NAME, DIFFERENT PROFILE. `ServerStore.update` does not uniquify, so
@@ -4086,23 +4086,23 @@ do {
         let prompt = codeWithoutComments("VKTurnProxy/VKTurnProxy/ConnectionLinkImport.swift")
         check(prompt.contains("let keys = s.privateKey != nil") && prompt.contains("let vk = !s.vkLink.isEmpty"),
               "🚨 the WRAP-S confirmation is composed from the LINK (keys present? call link present?), not from the mode")
-        check(prompt.contains("WireGuard keys and the VK call link are NOT included — enter them manually.")
-              && prompt.contains("WireGuard keys are NOT included — enter them manually.")
-              && prompt.contains("The VK call link is NOT included — enter it manually.")
-              && prompt.contains("The VK call link is global and will be updated."),
+        check(prompt.contains("Ключи WireGuard и ссылка на звонок VK НЕ входят в бекап — введите их вручную.")
+              && prompt.contains("Ключи WireGuard НЕ входят в бекап — введите их вручную.")
+              && prompt.contains("Ссылка на звонок VK НЕ входит в бекап — введите её вручную.")
+              && prompt.contains("Ссылка на звонок VK общая для всех серверов и будет обновлена."),
               "all four key/call-link combinations have their sentence")
-        check(prompt.contains("if s.tunnelAddress != nil { from.append(\"tunnel address\") }")
+        check(prompt.contains("if s.tunnelAddress != nil { from.append(\"адрес туннеля\") }")
               && prompt.contains("if s.dnsServers != nil { from.append(\"DNS\") }")
-              && prompt.contains("has no IPv4 address"),
+              && prompt.contains("нет IPv4-адреса"),
               "🚨 'tunnel address' and 'DNS' are claimed only when they were actually taken; a missing IPv4 address is said")
-        check(prompt.contains("s.wgConfUnreadable == true") && prompt.contains("could not be read"),
+        check(prompt.contains("s.wgConfUnreadable == true") && prompt.contains("не удалось прочитать"),
               "a wg section with no usable key pair is reported as unreadable, not as 'not included'")
-        check(prompt.contains("s.dnsSearchDomainsIgnored") && prompt.contains("search domains in the link"),
+        check(prompt.contains("s.dnsSearchDomainsIgnored") && prompt.contains("Домены поиска DNS в ссылке"),
               "ignored DNS search domains are named in the confirmation")
-        check(prompt.contains("s.awgWireParametersIgnored") && prompt.contains("AmneziaWG config") && prompt.contains("text += awg")
+        check(prompt.contains("s.awgWireParametersIgnored") && prompt.contains("раздел WireGuard — это конфиг AmneziaWG") && prompt.contains("text += awg")
               && prompt.contains("$0.isLetter || $0.isNumber"),
               "🚨 an AmneziaWG conf's wire-changing parameters are named IN the confirmation text (appended, not just composed), through a letters-and-digits filter")
-        check(prompt.contains("let created = BackupManager.applyConnectionLink(link)") && prompt.contains("Added \\\"\\(created.serverName)\\\""),
+        check(prompt.contains("let created = BackupManager.applyConnectionLink(link)") && prompt.contains("Добавлен \\\"\\(created.serverName)\\\""),
               "the receipt shows the name the server actually got")
     }
     let editView = codeWithoutComments("VKTurnProxy/VKTurnProxy/ServerEditView.swift")
@@ -4121,7 +4121,7 @@ do {
         let editWording = body.range(of: "if onEditScreen {")
         let editEnd = editWording.flatMap { body.range(of: "}", range: $0.upperBound..<body.endIndex) }
         let mainWording = editEnd.map { String(body[$0.upperBound...].prefix(400)) } ?? ""
-        check(editWording != nil && mainWording.contains("Settings") && !mainWording.contains("this screen"),
+        check(editWording != nil && mainWording.contains("Настройки") && !mainWording.contains("этот экран"),
               "the main screen's Device ID wording points to Settings and never says \"this screen\"")
     } else {
         check(false, "could not find csqttDeviceID(_:onEditScreen:)")
@@ -4548,6 +4548,91 @@ do {
     check(tm.components(separatedBy: "CredCache.loadValidCred(useWBAuth: config.useWBAuth, useCookieAuth: config.useCookieAuth)").count == 3
           && !tm.contains("loadValidCred()"),
           "both seed reads (connect, the switch) tell the loader the connect's mode")
+}
+
+// ── The BACKUP carries all three cred modes (anonymous / VK / WB), and a
+//    restore lands on the one the FILE names. The failure this guards is silent
+//    by construction: an export taken in WB mode used to write VKAuth:false and
+//    nothing else, so importing it dropped the user to anonymous while their WB
+//    account stayed logged in — no error, no log line, nothing on screen.
+//
+//    Scan-only, on the RAW source: AppConfig/BackupManager pull in ServerStore,
+//    SharedLogger and the Keychain, so the harness cannot compile them.
+do {
+    let ac = source("VKTurnProxy/VKTurnProxy/AppConfig.swift")
+    let bm = codeWithoutComments("VKTurnProxy/VKTurnProxy/BackupManager.swift")
+
+    // The WB fields, and the group that STATES the mode. Optional + defaulted:
+    // removing the `= nil` makes the synthesised memberwise init demand the
+    // argument at the one construction site, and dropping the whole field makes
+    // a WB export anonymous again.
+    check(ac.contains("var wbAuth: Bool? = nil") && ac.contains("var wbCallee: String? = nil"),
+          "🚨 AppSettings carries wbAuth and wbCallee, both nil-preserving (a file without them leaves the device's mode alone)")
+    check(ac.contains("var modes: BackupModes? = nil"),
+          "AppSettings carries the grouped `modes`, Optional so a pre-group backup decodes unchanged")
+    if let g = ac.range(of: "struct BackupModes: Codable {") {
+        let group = String(ac[g.upperBound...].prefix(1200))
+        check(group.contains("var anonymous: Bool? = nil") && group.contains("var vk: Bool? = nil")
+              && group.contains("var wb: Bool? = nil") && group.contains("var wbCallee: String? = nil"),
+              "BackupModes states all three paths (plus the WB callee), every one defaulted to nil")
+    } else {
+        check(false, "BackupModes is declared in AppConfig.swift")
+    }
+
+    // 🚨 The version MUST stay 1. Every addition is Optional, so an old file
+    // decodes into the new shape; a bump would reject every backup already on
+    // every device — the exact opposite of what "back up my settings" means.
+    check(bm.contains("supportedConfigVersion = 1"),
+          "🚨 supportedConfigVersion stays 1 — the WB fields are Optional, so old files still decode")
+
+    // Export: the WB keys are READ, and both shapes are WRITTEN.
+    check(bm.contains("let wbAuth = (d.object(forKey: \"WBAuth\") as? Bool) ?? false")
+          && bm.contains("let wbCalleeRaw = d.string(forKey: \"WBCallee\")"),
+          "🚨 currentConfig reads WBAuth and WBCallee from UserDefaults — without them a WB-mode export is anonymous on the way back")
+    check(bm.contains("wbAuth: wbAuth,") && bm.contains("wbCallee: wbCallee,") && bm.contains("modes: BackupModes("),
+          "currentConfig writes the flat pair AND the group (the group is read first, the pair is what older builds understand)")
+
+    // Import: applyConfig owns the cred path through applyCredsMode, and the two
+    // keys are written by it ALONE — a second writer is how they drift apart.
+    check(bm.contains("applyCredsMode(s, to: d)"),
+          "🚨 applyConfig routes the cred path through applyCredsMode")
+    // Scoped to applyConfig's own body: `applyConnectionLink` keeps its
+    // `if let v = s.vkAuth` write on purpose (a LINK is a one-server payload and
+    // never speaks WB), so a whole-file scan would be red on correct code.
+    if let a = bm.range(of: "static func applyConfig("),
+       let z = bm.range(of: "static func resetTurnCache("),
+       a.lowerBound < z.lowerBound {
+        let apply = String(bm[a.lowerBound..<z.lowerBound])
+        check(!apply.contains("forKey: \"VKAuth\"") && !apply.contains("forKey: \"WBAuth\""),
+              "…and applyConfig names neither flag itself — a second writer beside applyCredsMode is how the two drift apart")
+    } else {
+        check(false, "applyConfig is findable in BackupManager.swift")
+    }
+
+    // WB wins a contradiction, and the collapse is a single enum rather than two
+    // independent flags. This is the picker's own order (CredsModePicker).
+    check(bm.contains("if wb { return .wb }") && bm.contains("if vk { return .vk }"),
+          "🚨 resolveCredsMode gives WB precedence over VK — the picker's order, and the half that still works against a WB relay")
+    if let r = bm.range(of: "static func credsMode(in s: AppSettings)") {
+        let body = String(bm[r.upperBound...].prefix(900))
+        check(body.contains("if let m = s.modes {"),
+              "🚨 the file's grouped `modes` is read FIRST; the flat pair is the fallback for older backups")
+        check(body.contains("if s.wbAuth == true { return .wb }") && body.contains("if s.vkAuth == true { return .vk }"),
+              "…and a flat file names a mode only by a TRUE flag — both false is 'the file does not say', not 'anonymous'")
+        check(body.contains("return nil"),
+              "…which is what keeps a pre-WB backup from clearing a WB mode on the device")
+    } else {
+        check(false, "credsMode(in:) is declared in BackupManager.swift")
+    }
+    // Both keys written in every branch: that is what makes the two flags
+    // mutually exclusive on the device after ANY restore.
+    check(bm.contains("d.set(mode == .vk, forKey: \"VKAuth\")") && bm.contains("d.set(mode == .wb, forKey: \"WBAuth\")"),
+          "applyCredsMode writes BOTH keys from the one resolved mode — never one flag without the other")
+    // The callee follows the file independently of the mode: it is WB mode's
+    // input, not its switch, so a file that names one keeps it even when the
+    // file restores a different mode.
+    check(bm.contains("let callee = s.modes?.wbCallee ?? s.wbCallee"),
+          "the WB callee prefers the group over the flat field, and is written whenever the file carries one")
 }
 
 print("")

@@ -114,7 +114,7 @@ struct VPNLiveActivity: Widget {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 if context.isStale {
-                                    Text("· last known")
+                                    Text("· последнее известное")
                                         .lineLimit(1)
                                         .layoutPriority(1)   // drop the NAME first, not this
                                 }
@@ -199,7 +199,7 @@ struct VPNLiveActivity: Widget {
     private func controls(_ context: ActivityViewContext<VPNActivityAttributes>) -> some View {
         HStack(spacing: 8) {
             Button(intent: DisconnectIntent()) {
-                Label(context.state.status == .disconnecting ? "Disconnecting…" : "Disconnect",
+                Label(context.state.status == .disconnecting ? "Отключение…" : "Отключить",
                       systemImage: "power")
                     .font(.caption)
             }
@@ -209,7 +209,7 @@ struct VPNLiveActivity: Widget {
             .disabled(context.state.status == .disconnecting)
 
             Button(intent: EnterPickerIntent()) {
-                Label("Switch", systemImage: "arrow.triangle.2.circlepath")
+                Label("Сменить", systemImage: "arrow.triangle.2.circlepath")
                     .font(.caption)
             }
             .buttonStyle(.bordered)
@@ -224,7 +224,7 @@ struct VPNLiveActivity: Widget {
             // carries the state as well, because a user who leaves this on has
             // turned the kill switch off.
             Button(intent: SetDirectIntent(direct: !isDirect(context))) {
-                Label(isDirect(context) ? "Via VPN" : "DIRECT",
+                Label(isDirect(context) ? "Через VPN" : "НАПРЯМУЮ",
                       systemImage: "arrow.triangle.branch")
                     .font(.caption)
                     .lineLimit(1)
@@ -266,7 +266,7 @@ struct VPNLiveActivity: Widget {
     private func lockScreenPicker(_ context: ActivityViewContext<VPNActivityAttributes>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Switch server").font(.subheadline.weight(.semibold))
+                Text("Сменить сервер").font(.subheadline.weight(.semibold))
                 Spacer()
                 if #available(iOS 17.0, *) {
                     HStack(spacing: 6) {
@@ -276,7 +276,7 @@ struct VPNLiveActivity: Widget {
                         .buttonStyle(.bordered)
                         if context.state.pageCount > 1 {
                             Button(intent: NextPageIntent()) {
-                                Label("More (\(context.state.page + 1)/\(context.state.pageCount))",
+                                Label("Ещё (\(context.state.page + 1)/\(context.state.pageCount))",
                                       systemImage: "chevron.right")
                                     .font(.caption2)
                             }
@@ -384,10 +384,10 @@ struct VPNLiveActivity: Widget {
     /// Plain state, for places too narrow for a qualifier.
     private func shortStatus(_ s: VPNActivityStatus) -> String {
         switch s {
-        case .connected: return "Connected"
-        case .connecting: return "Connecting…"
-        case .disconnecting: return "Disconnecting…"
-        case .disconnected: return "Disconnected"
+        case .connected: return "Подключено"
+        case .connecting: return "Подключение…"
+        case .disconnecting: return "Отключение…"
+        case .disconnected: return "Отключено"
         }
     }
 
@@ -395,7 +395,7 @@ struct VPNLiveActivity: Widget {
     private func statusText(_ context: ActivityViewContext<VPNActivityAttributes>) -> String {
         let base = shortStatus(context.state.status)
         guard context.isStale else { return base }
-        return "Last known: " + base.replacingOccurrences(of: "…", with: "")
+        return "Последнее известное: " + base.replacingOccurrences(of: "…", with: "")
     }
 
     private func tint(_ context: ActivityViewContext<VPNActivityAttributes>) -> Color {

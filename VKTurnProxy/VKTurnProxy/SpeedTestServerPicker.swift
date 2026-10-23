@@ -29,7 +29,7 @@ struct SpeedTestServerPicker: View {
     /// had been fetched earlier, so after a VPN → DIRECT switch the header
     /// described a neighbourhood the rows did not come from.
     private var neighbourhood: String {
-        runner.serverList?.header(now: livePath) ?? "Servers"
+        runner.serverList?.header(now: livePath) ?? "Серверы"
     }
 
     private var filtered: [SpeedTestServer] {
@@ -75,7 +75,7 @@ struct SpeedTestServerPicker: View {
                     presentation.wrappedValue.dismiss()
                 } label: {
                     HStack {
-                        Text("Auto (nearest)")
+                        Text("Авто (ближайший)")
                         Spacer()
                         if serverID.isEmpty { Image(systemName: "checkmark") }
                     }
@@ -84,11 +84,11 @@ struct SpeedTestServerPicker: View {
 
             Section {
                 if runner.serversLoading {
-                    HStack { ProgressView(); Text("Loading…").foregroundColor(.secondary) }
+                    HStack { ProgressView(); Text("Загрузка…").foregroundColor(.secondary) }
                 } else if let err = runner.serversError {
                     Label(err, systemImage: "exclamationmark.triangle")
                         .foregroundColor(.orange)
-                    Button("Try again") { runner.loadServers() }
+                    Button("Повторить") { runner.loadServers() }
                 } else {
                     if let latency = runner.serverList?.latencyNotice(now: livePath) {
                         Label(latency, systemImage: "arrow.triangle.branch")
@@ -100,7 +100,7 @@ struct SpeedTestServerPicker: View {
                             Label(notice, systemImage: "arrow.triangle.branch")
                                 .font(.caption)
                                 .foregroundColor(.orange)
-                            Button("Reload for this route") { runner.loadServers() }
+                            Button("Обновить для этого маршрута") { runner.loadServers() }
                                 .font(.caption)
                         }
                     }
@@ -116,8 +116,8 @@ struct SpeedTestServerPicker: View {
                             runner.searchServers(query)
                         } label: {
                             Label(filtered.isEmpty
-                                  ? "Nothing here matches — search all Ookla servers for “\(query)”"
-                                  : "Search all Ookla servers for “\(query)”",
+                                  ? "Здесь совпадений нет — искать по всем серверам Ookla: “\(query)”"
+                                  : "Искать по всем серверам Ookla: “\(query)”",
                                   systemImage: "magnifyingglass.circle")
                                 .font(.caption)
                         }
@@ -138,18 +138,18 @@ struct SpeedTestServerPicker: View {
                     case let .searching(query):
                         HStack {
                             ProgressView()
-                            Text("Searching Ookla for “\(query)”…").foregroundColor(.secondary)
+                            Text("Идёт поиск по Ookla: “\(query)”…").foregroundColor(.secondary)
                         }
                     case let .failed(query, message):
-                        Label("Search for “\(query)” failed: \(message)",
+                        Label("Поиск по запросу “\(query)” не удался: \(message)",
                               systemImage: "exclamationmark.triangle")
                             .font(.caption)
                             .foregroundColor(.orange)
-                        Button("Search again") { runner.searchServers(query) }
+                        Button("Искать снова") { runner.searchServers(query) }
                             .font(.caption)
                     case let .results(query, list):
                         if list.servers.isEmpty {
-                            Text("Ookla returned nothing for “\(query)”.")
+                            Text("Ookla ничего не вернул по запросу “\(query)”.")
                                 .font(.caption).foregroundColor(.secondary)
                         }
                         // The latencies below were measured on the route the
@@ -164,28 +164,28 @@ struct SpeedTestServerPicker: View {
                         }
                     }
                     if !runner.search.isSearching {
-                        Button("Clear search") { runner.clearSearch() }
+                        Button("Очистить поиск") { runner.clearSearch() }
                             .font(.caption)
                     }
                 } header: {
-                    Text("Found by searching Ookla — NOT necessarily near you")
+                    Text("Найдено поиском по Ookla — НЕ обязательно рядом с вами")
                 } footer: {
-                    Text("These came from a search of Ookla's whole list, so the distance is "
-                         + "Ookla's estimate from where it believes this device is, and it can "
-                         + "be wrong by a continent. The latency, where shown, was measured.")
+                    Text("Это результаты поиска по всему списку Ookla, поэтому расстояние — "
+                         + "оценка Ookla по тому, где, как она считает, находится устройство, и она может "
+                         + "ошибаться на целый континент. Задержка, где указана, измерена.")
                 }
             }
 
             Section {
                 EmptyView()
             } footer: {
-                Text("The list comes from the address the internet sees for this device, "
-                     + "so it changes when the VPN does. Pin one server if you want to "
-                     + "compare with the VPN on and off — otherwise the two runs measure "
-                     + "different paths.")
+                Text("Список строится по адресу, который интернет видит для этого устройства, "
+                     + "поэтому он меняется вместе с VPN. Закрепите один сервер, если хотите "
+                     + "сравнить замеры с VPN и без — иначе два прогона измеряют "
+                     + "разные пути.")
             }
         }
-        .searchable(text: $query, prompt: "Name, city or sponsor")
+        .searchable(text: $query, prompt: "Имя, город или провайдер")
         .navigationTitle("Server")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if runner.servers.isEmpty { runner.loadServers() } }

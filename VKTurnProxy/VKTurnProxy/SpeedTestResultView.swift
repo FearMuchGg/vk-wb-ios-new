@@ -29,10 +29,10 @@ struct SpeedTestResultView: View {
         }
         // A direction that did not run is ABSENT, not zero — Go omits it.
         if run.ranDownload, let down = progress.download {
-            phaseRow("Download", down)
+            phaseRow("Скачивание", down)
         }
         if run.ranUpload, let up = progress.upload {
-            phaseRow("Upload", up)
+            phaseRow("Отдача", up)
         }
         metadata
     }
@@ -49,7 +49,7 @@ struct SpeedTestResultView: View {
             // Both figures, always. They answer different questions and it is
             // normal for them to disagree: the engine's own number is weighted
             // to the last seconds of the run, the raw one is the average.
-            Text(String(format: "engine %.1f · raw %.1f", phase.libraryMbps, phase.rawMbps))
+            Text(String(format: "движок %.1f · сырое %.1f", phase.libraryMbps, phase.rawMbps))
                 .font(.caption.monospacedDigit())
                 .foregroundColor(.secondary)
 
@@ -90,7 +90,7 @@ struct SpeedTestResultView: View {
     /// `threads × one chunk` is pushed and never confirmed by construction. On
     /// screen that showed as a bare 93.9% with nothing to read it against.
     static func confirmation(_ p: SpeedTestPhase) -> String {
-        let pct = String(format: "confirmed %.1f%%", p.confirmedRatio * 100)
+        let pct = String(format: "подтверждено %.1f%%", p.confirmedRatio * 100)
         guard p.backlogBytes > 0 else { return pct }
         let mb = String(format: "%.1f MB", Double(p.backlogBytes) / 1e6)
         // 🚨 "OUTSTANDING", NEVER "CANCELLED" OR "NEVER CONFIRMED". The counter
@@ -99,9 +99,9 @@ struct SpeedTestResultView: View {
         // cleanup that follows, and the wording must not claim their final
         // fate, which this side never observes.
         if p.backlogTailBytes > 0 && p.backlogBytes <= p.backlogTailBytes {
-            return pct + " — \(mb) still in flight when the window closed (expected)"
+            return pct + " — \(mb) ещё в полёте на момент закрытия окна (так и должно быть)"
         }
-        return pct + " — \(mb) outstanding at the cutoff, more than the workers can hold"
+        return pct + " — \(mb) не подтверждено на момент отсечки: больше, чем могут удержать потоки"
     }
 
     /// 🚨 NOTHING IS SUBTRACTED HERE. The warm-up and the window arrive already
@@ -125,10 +125,10 @@ struct SpeedTestResultView: View {
             tail += String(format: " + %.1fs to stop", phase.cleanupSec)
         }
         if phase.warmupSec > 0 {
-            return String(format: "%.1fs warm-up discarded + %.1fs measured (asked for %ds)",
+            return String(format: "%.1fs прогрев отброшен + %.1fs измерено (запрошено %ds)",
                           phase.warmupSec, phase.windowSec, requested) + tail
         }
-        return String(format: "%.1fs measured of %ds asked", phase.windowSec, requested) + tail
+        return String(format: "%.1fs измерено из %ds запрошенных", phase.windowSec, requested) + tail
     }
 
     /// The figure that says whether "Threads" meant anything.
@@ -172,7 +172,7 @@ struct SpeedTestResultView: View {
                 }
             }
             if progress.pingMs > 0 {
-                Text(String(format: "ping %.0f ms · %@", progress.pingMs, progress.estimator))
+                Text(String(format: "пинг %.0f мс · %@", progress.pingMs, progress.estimator))
                     .font(.caption)
             }
             if !progress.mode.isEmpty {
@@ -181,7 +181,7 @@ struct SpeedTestResultView: View {
             if !progress.ooklaSeesIP.isEmpty {
                 // Named for whose view it is: measured 2026-08-20 to differ from
                 // this device's actual address by a whole address.
-                Text("seen by Ookla as \(progress.ooklaSeesIP) (\(progress.ooklaSeesISP))").font(.caption)
+                Text("Ookla видит вас как \(progress.ooklaSeesIP) (\(progress.ooklaSeesISP))").font(.caption)
             }
             // 🚨 The engine string names the METHODOLOGY (library + fork
             // revision + wrapper method revision); the app build names the

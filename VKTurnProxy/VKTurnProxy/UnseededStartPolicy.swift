@@ -54,10 +54,10 @@ enum UnseededStartPolicy {
         let what: String
         switch entry {
         case .pickerSwitch(let serverName):
-            what = "Switching to “\(serverName)”"
+            what = "Переключение на “\(serverName)”"
         case .directRepair:
-            what = "Restoring the tunnel after the routing change"
+            what = "Восстановление туннеля после смены маршрутизации"
         }
-        return what + " needs a VK captcha, which csqtt cannot show from here. The tunnel is stopped — press Connect to continue; the captcha will be shown."
+        return what + ": нужна капча VK, а csqtt не может показать её отсюда. Туннель остановлен — нажмите «Подключить», чтобы продолжить; капча будет показана."
     }
 }

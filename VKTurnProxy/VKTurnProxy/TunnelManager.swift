@@ -601,7 +601,7 @@ class TunnelManager: ObservableObject {
                     }
                     let callee = config.wbCallee.trimmingCharacters(in: .whitespaces)
                     guard !callee.isEmpty else {
-                        errorMessage = "WB-режиму нужен Callee ID — ID второго аккаунта WB (Настройки → WB account auth)."
+                        errorMessage = "WB-режиму нужен Callee ID — ID второго аккаунта WB (Настройки → Вход в WB)."
                         return
                     }
                     if let own = WBSessionStore.jwtUserID(session.accessToken), own == callee {
@@ -624,7 +624,7 @@ class TunnelManager: ObservableObject {
                         let reason = msg
                             .replacingOccurrences(of: "wb callee id rejected (not a contact of this account): ", with: "")
                             .replacingOccurrences(of: "wb api: HTTP 401: ", with: "")
-                        errorMessage = "WB не может позвонить на этот Callee ID: \(reason.prefix(160)). В Настройках → WB Account Auth укажите числовой id ВТОРОГО аккаунта WB, с которым у вас есть переписка в WB Chat."
+                        errorMessage = "WB не может позвонить на этот Callee ID: \(reason.prefix(160)). В Настройках → Вход в WB укажите числовой id ВТОРОГО аккаунта WB, с которым у вас есть переписка в WB Chat."
                         return
                     case .cookieRejected(let msg):
                         SharedLogger.shared.log("[AppDebug] WBAuth: session rejected by chat.wb.ru — aborting (\(msg))")
@@ -637,7 +637,7 @@ class TunnelManager: ObservableObject {
                         let reason = msg
                             .replacingOccurrences(of: "wb session rejected (re-login to chat.wb.ru required): ", with: "")
                             .replacingOccurrences(of: "wb api: HTTP 401: ", with: "")
-                        errorMessage = "WB отверг сохранённую сессию: \(reason.prefix(160)). Удалите её в Настройках → WB account auth → Delete saved WB session и войдите заново."
+                        errorMessage = "WB отверг сохранённую сессию: \(reason.prefix(160)). Удалите её в Настройках → Вход в WB → «Удалить сохранённую сессию WB» и войдите заново."
                         return
                     case .error(let msg):
                         SharedLogger.shared.log("[AppDebug] WBAuth: probe error: \(msg)")
@@ -692,7 +692,7 @@ class TunnelManager: ObservableObject {
                     SharedLogger.shared.log("[AppDebug] VKAuth: TURN creds via cookie path (addr=\(addr))")
                 case .cookieRejected:
                     SharedLogger.shared.log("[AppDebug] VKAuth: cookie rejected by VK — aborting")
-                    errorMessage = "VK перестал принимать сохранённую сессию. Войдите заново (Настройки → Log in to VK)."
+                    errorMessage = "VK перестал принимать сохранённую сессию. Войдите заново (Настройки → Вход в VK)."
                     return
                 case .captcha:
                     SharedLogger.shared.log("[AppDebug] VKAuth: unexpected captcha in cookie mode — aborting")
@@ -700,7 +700,7 @@ class TunnelManager: ObservableObject {
                     return
                 case .callUnavailable(let code, let msg):
                     SharedLogger.shared.log("[AppDebug] VKAuth: call unavailable (code=\(code)): \(msg)")
-                    errorMessage = "VK returns error: \(msg)"
+                    errorMessage = "VK вернул ошибку: \(msg)"
                     return
                 case .calleeRejected(let msg):
                     // WB-only shape; on the VK path it means the Go probe
@@ -809,7 +809,7 @@ class TunnelManager: ObservableObject {
                     return
                 case .callUnavailable(let code, let msg):
                     SharedLogger.shared.log("[AppDebug] pre-bootstrap: call unavailable (code=\(code)): \(msg)")
-                    errorMessage = "VK returns error: \(msg)"
+                    errorMessage = "VK вернул ошибку: \(msg)"
                     return
                 case .calleeRejected(let msg):
                     // WB-only shape; not expected on the anonymous path.
@@ -1087,7 +1087,7 @@ class TunnelManager: ObservableObject {
         // below owns that name, and a second `errorMessage = why` earlier in
         // the function would sit in front of the policy's own sequence.
         if config.useWBAuth && seed == nil {
-            let wbWhy = "WB-сессия недоступна — переключение отменено. Откройте приложение и войдите в WB (Настройки → Log in to WB)."
+            let wbWhy = "WB-сессия недоступна — переключение отменено. Откройте приложение и войдите в WB (Настройки → Вход в WB)."
             SharedLogger.shared.log("[AppDebug] live-activity: WB switch without a usable session refused")
             errorMessage = wbWhy
             if #available(iOS 16.2, *) {
@@ -1593,7 +1593,7 @@ class TunnelManager: ObservableObject {
             try await manager.loadFromPreferences()
             guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol else {
                 note("protocolConfiguration is not an NETunnelProviderProtocol — aborting")
-                return .failed("The VPN profile could not be read.")
+                return .failed("Не удалось прочитать VPN-профиль.")
             }
             // 🚨 `proto` IS A CLASS, so the two assignments below mutate the very
             // object `manager.protocolConfiguration` — and `refreshDirectMode()`
@@ -1624,12 +1624,12 @@ class TunnelManager: ObservableObject {
             // check was scoped to `errorMessage =`, so a bare framework string
             // published as `directModeError` slipped past. saveToPreferences()
             // here refuses for exactly the same reasons it refuses on connect.
-            directModeError = Self.failureText("Could not switch routing", error)
+            directModeError = Self.failureText("Не удалось сменить маршрутизацию", error)
             // The in-memory restore above fixes the object we hold; re-reading
             // fixes anything else that moved. Only then may the switch refresh.
             try? await manager.loadFromPreferences()
             refreshDirectMode()
-            return .failed(directModeError ?? "Could not switch routing.")
+            return .failed(directModeError ?? "Не удалось переключить маршрутизацию.")
         }
 
         // 🎯 THE EXTENSION ALSO WATCHES THE PROFILE ITSELF (KVO on
@@ -1684,19 +1684,19 @@ class TunnelManager: ObservableObject {
             await directChangeUnconfirmed(
                 wanted: direct,
                 message: direct
-                    ? "Routing did not switch — traffic is still going through the tunnel."
-                    : "Routing did not switch back — traffic was still going around the tunnel.",
+                    ? "Маршрутизация не переключилась — трафик по-прежнему идёт через туннель."
+                    : "Маршрутизация не вернулась обратно — трафик по-прежнему шёл мимо туннеля.",
                 from: source)
-            return .unconfirmed(directModeError ?? "Routing could not be confirmed.")
+            return .unconfirmed(directModeError ?? "Не удалось подтвердить маршрутизацию.")
         case .silent:
             note("⚠️ the extension did not answer, twice — the state of the routes is UNKNOWN")
             await directChangeUnconfirmed(
                 wanted: direct,
                 message: direct
-                    ? "No answer from the tunnel — routing may not have switched."
-                    : "No answer from the tunnel — routing may still be bypassed.",
+                    ? "Туннель не ответил — маршрутизация могла не переключиться."
+                    : "Туннель не ответил — маршрутизация по-прежнему может идти мимо туннеля.",
                 from: source)
-            return .unconfirmed(directModeError ?? "Routing could not be confirmed.")
+            return .unconfirmed(directModeError ?? "Не удалось подтвердить маршрутизацию.")
         }
     }
 
@@ -1718,22 +1718,22 @@ class TunnelManager: ObservableObject {
         SharedLogger.shared.log("[App] direct: 🚨 an unconfirmed return to the tunnel may be a LEAK "
             + "— reconnecting, which rebuilds the full-tunnel routes from scratch "
             + "[asked from \(source.rawValue)]")
-        directModeError = message + " Reconnecting to restore it."
+        directModeError = message + " Переподключаюсь, чтобы восстановить."
         let outcome = await switchAndReconnect(to: ServerStore.shared.activeServerId, because: .directRepair)
         refreshDirectMode()
         if case .refusedUnseeded(let why) = outcome {
             // Not rebuilt: a csqtt start the probe knew would meet a captcha was
             // refused, and the tunnel stays stopped until Connect.
-            directModeError = "Routing could not be confirmed, and the tunnel could not be rebuilt from here. " + why
+            directModeError = "Не удалось подтвердить маршрутизацию, и отсюда не удалось пересобрать туннель. " + why
         } else if case .refusedUncleared(let blocked) = outcome {
             // Not rebuilt either: the old auth mode's cred cache could not be deleted.
-            directModeError = "Routing could not be confirmed, and the tunnel could not be rebuilt from here. " + blocked
+            directModeError = "Не удалось подтвердить маршрутизацию, и отсюда не удалось пересобрать туннель. " + blocked
         } else if directMode {
             // The rebuilt profile should be full-tunnel; if it is not, say so
             // rather than leaving the switch to imply everything is fine.
-            directModeError = "Reconnected, but routing is still bypassing the tunnel."
+            directModeError = "Переподключились, но маршрутизация по-прежнему идёт мимо туннеля."
         } else {
-            directModeError = "Routing could not be confirmed, so the tunnel was rebuilt."
+            directModeError = "Не удалось подтвердить маршрутизацию, поэтому туннель был пересобран."
         }
     }
 
@@ -2181,7 +2181,7 @@ class TunnelManager: ObservableObject {
                 observeStatus(existing)
             }
         } catch {
-            errorMessage = Self.failureText("Failed to load VPN config", error)
+            errorMessage = Self.failureText("Не удалось загрузить VPN-конфигурацию", error)
         }
     }
 
@@ -2531,7 +2531,7 @@ class TunnelManager: ObservableObject {
                                     SharedLogger.shared.log("[AppDebug] the start was cancelled by the user's Disconnect — shown as a notice, not an error")
                                     self.noticeMessage = DisconnectReasonGate.cancelledByUserText
                                 } else {
-                                    self.errorMessage = Self.failureText("The tunnel stopped", stop)
+                                    self.errorMessage = Self.failureText("Туннель остановился", stop)
                                 }
                             }
                         }
@@ -2582,7 +2582,7 @@ class TunnelManager: ObservableObject {
                       self.disconnectGate.mayPublish(fetchedUnder: generation,
                                                      messageNow: self.errorMessage)
                 else { return }
-                self.errorMessage = Self.failureText("The tunnel had stopped", stop)
+                self.errorMessage = Self.failureText("Туннель уже был остановлен", stop)
             }
         }
     }
@@ -2958,13 +2958,13 @@ class TunnelManager: ObservableObject {
         var errorDescription: String? {
             switch self {
             case .empty(let f):
-                return "\(f) is empty. Paste the Base64 key from your WireGuard config."
+                return "Поле «\(f)» пустое. Вставьте Base64-ключ из вашего конфига WireGuard."
             case .invalidBase64(let f):
-                return "\(f) is not valid Base64. Expected 44 characters ending with '=' (output of `wg genkey`)."
+                return "Поле «\(f)» — не корректный Base64. Ожидается 44 символа, оканчивающиеся на '=' (вывод `wg genkey`)."
             case .wrongLength(let f, let got):
-                return "\(f) decoded to \(got) bytes, expected 32. Did you paste the wrong key?"
+                return "Поле «\(f)» раскодировалось в \(got) байт вместо 32. Возможно, вставлен не тот ключ."
             case .controlChars(let f):
-                return "\(f) contains control characters and was rejected."
+                return "Поле «\(f)» содержит управляющие символы и было отклонено."
             }
         }
     }
@@ -3020,14 +3020,14 @@ class TunnelManager: ObservableObject {
             return ""
         }
         var lines: [String] = []
-        lines.append("private_key=\(try parseWireGuardKey(config.privateKey, field: "Private Key"))")
+        lines.append("private_key=\(try parseWireGuardKey(config.privateKey, field: "Приватный ключ"))")
         lines.append("replace_peers=true")
-        lines.append("public_key=\(try parseWireGuardKey(config.peerPublicKey, field: "Peer Public Key"))")
+        lines.append("public_key=\(try parseWireGuardKey(config.peerPublicKey, field: "Публичный ключ пира"))")
 
         // Endpoint -- this is the "fake" endpoint that WireGuard will use.
         // TURNBind intercepts it, so the actual value doesn't matter much,
         // but we set it to the peer server address for correctness.
-        try assertNoControlChars(config.peerAddress, field: "Peer Address")
+        try assertNoControlChars(config.peerAddress, field: "Адрес прокси-сервера")
         lines.append("endpoint=\(config.peerAddress)")
 
         if config.persistentKeepalive > 0 {
@@ -3036,12 +3036,12 @@ class TunnelManager: ObservableObject {
 
         for allowedIP in config.allowedIPs.split(separator: ",") {
             let trimmed = allowedIP.trimmingCharacters(in: .whitespaces)
-            try assertNoControlChars(trimmed, field: "Allowed IP")
+            try assertNoControlChars(trimmed, field: "Разрешённые IP")
             lines.append("allowed_ip=\(trimmed)")
         }
 
         if let psk = config.presharedKey, !psk.isEmpty {
-            lines.append("preshared_key=\(try parseWireGuardKey(psk, field: "Preshared Key"))")
+            lines.append("preshared_key=\(try parseWireGuardKey(psk, field: "Preshared-ключ"))")
         }
 
         return lines.joined(separator: "\n")
@@ -3330,14 +3330,14 @@ class TunnelManager: ObservableObject {
                 }
             }
             guard let cResult = cResult else {
-                return ProbeResult.error(message: "wgProbeVKCreds returned NULL")
+                return ProbeResult.error(message: "wgProbeVKCreds вернула NULL")
             }
             let jsonStr = String(cString: cResult)
             free(UnsafeMutableRawPointer(mutating: cResult))
 
             guard let data = jsonStr.data(using: .utf8),
                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return ProbeResult.error(message: "wgProbeVKCreds invalid JSON: \(jsonStr.prefix(200))")
+                return ProbeResult.error(message: "wgProbeVKCreds: некорректный JSON: \(jsonStr.prefix(200))")
             }
             let status = dict["status"] as? String ?? ""
             switch status {
@@ -3358,7 +3358,7 @@ class TunnelManager: ObservableObject {
                     isRateLimit: dict["is_rate_limit"] as? Bool ?? false
                 )
             default:
-                let msg = dict["message"] as? String ?? "unknown probe error"
+                let msg = dict["message"] as? String ?? "неизвестная ошибка пробы"
                 if (dict["cookie_rejected"] as? Bool) == true {
                     return .cookieRejected(message: msg)
                 }
@@ -3391,7 +3391,7 @@ class TunnelManager: ObservableObject {
 
             guard let data = jsonStr.data(using: .utf8),
                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return ProbeResult.error(message: "wgProbeWBCreds invalid JSON: \(jsonStr.prefix(200))")
+                return ProbeResult.error(message: "wgProbeWBCreds: некорректный JSON: \(jsonStr.prefix(200))")
             }
             let status = dict["status"] as? String ?? ""
             switch status {
@@ -3402,7 +3402,7 @@ class TunnelManager: ObservableObject {
                     password: dict["turn_password"] as? String ?? ""
                 )
             default:
-                let msg = dict["message"] as? String ?? "unknown WB probe error"
+                let msg = dict["message"] as? String ?? "неизвестная ошибка WB-пробы"
                 // Callee first: WB answers 401 for a bad callee id too, and
                 // that answer must never be read as an expired session.
                 if (dict["wb_callee"] as? Bool) == true {

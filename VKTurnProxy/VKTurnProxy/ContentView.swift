@@ -159,15 +159,15 @@ struct ContentView: View {
     }
 
     private var statusText: String {
-        if tunnel.preBootstrapInProgress { return "Preparing..." }
+        if tunnel.preBootstrapInProgress { return "Подготовка…" }
         switch tunnel.status {
-        case .connected: return "Connected"
-        case .connecting: return "Connecting..."
-        case .disconnecting: return "Disconnecting..."
-        case .reasserting: return "Reconnecting..."
-        case .disconnected: return "Disconnected"
-        case .invalid: return "Invalid"
-        @unknown default: return "Unknown"
+        case .connected: return "Подключено"
+        case .connecting: return "Подключение…"
+        case .disconnecting: return "Отключение…"
+        case .reasserting: return "Переподключение…"
+        case .disconnected: return "Отключено"
+        case .invalid: return "Недействительно"
+        @unknown default: return "Неизвестно"
         }
     }
 }
@@ -226,18 +226,39 @@ private struct MainNavigationLinks: View {
             cell(.settings) { SettingsView() }
             cell(.advanced) { AdvancedView() }
         }
-        // The glass. `.ultraThinMaterial` is the system's own blur, so the bar
-        // follows light/dark without a hand-picked fill; the hairline keeps the
-        // edge visible over content that scrolls under it. Both need iOS 15,
-        // which is this target's minimum.
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial,
-                    in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        // The glass, in the SAME shape as the mode switch above it: a capsule,
+        // not a rounded card. `.ultraThinMaterial` is the system's own blur, so
+        // the bar follows light/dark without a hand-picked fill. On top of it
+        // sits the pair that makes it read as glass rather than as a grey pill:
+        // a specular stroke (bright at the top edge, fading out downwards, as a
+        // lit rim would be) and a matching inner highlight. Both are drawn with
+        // `Color.primary` at low alpha so they invert with the scheme instead
+        // of glowing white in dark mode.
+        .padding(.vertical, 7)
+        .padding(.horizontal, 6)
+        .background(
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
         )
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.primary.opacity(0.22),
+                                 Color.primary.opacity(0.04)],
+                        startPoint: .top, endPoint: .bottom
+                    ),
+                    lineWidth: 0.6
+                )
+        )
+        .overlay(
+            // Outer rim, a hair wider than the fill: the second, all-round
+            // edge that separates the capsule from busy content scrolling
+            // underneath it.
+            Capsule(style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
     }
@@ -300,6 +321,12 @@ private struct ActiveServerControls: View {
     /// host it re-renders the NavigationView on every write.
     @AppStorage("vkLink") private var vkLink = ""
 
+    /// WB mode's two GLOBAL inputs, read here for the same reason as `vkLink`:
+    /// the gate below has to know which path the app is on before it can ask
+    /// for the right thing. Neither is per-server.
+    @AppStorage("WBAuth") private var wbAuthEnabled = false
+    @AppStorage("WBCallee") private var wbCallee = ""
+
     /// First BLOCKING (.error) validation issue for the ACTIVE server mode, or
     /// nil if the config is good enough to attempt a connection. Gates the
     /// Connect button — a malformed required field would otherwise just fail
@@ -309,13 +336,29 @@ private struct ActiveServerControls: View {
     /// non-blocking hints in Settings, not here. Mirrors serverModeBinding's
     /// precedence (useWrapA > useSrtp > useWrap).
     private var configValidationError: String? {
+        // 🚨 WB MODE HAS NO VK CALL LINK AND NO WG CONFIG TO VALIDATE. The
+        // active server's fields all describe the VK path, and the link is
+        // what the hard-coded gate above ("VK Call Link is required") used to
+        // demand on a WB install — the experience behind the 2026-10-23
+        // report. Asking for WB's OWN inputs instead keeps the button honest
+        // without telling the user to fill in a field the mode never reads.
+        if wbAuthEnabled {
+            if let wb = wbValidationError { return wb }
+        } // …and in WB mode the VK checks below are not reached at all: an
+          // early `return` here would also skip them, but the branch is kept
+          // non-returning so the csqtt/password requirements stay in this
+          // function's body, where the harness reads them (see the check on
+          // ConfigValidation.csqttPassword/​csqttDeviceID).
         // Per-server fields come from the ACTIVE server (read from the store,
         // NOT from the flat @AppStorage keys — those are no longer projected
         // during Settings, which is what caused the NavigationView pop on iOS
         // 26). vkLink is global.
         let s = store.activeServer
         var issues: [ConfigValidation.Issue?] = [
-            ConfigValidation.vkLink(vkLink),
+            // The call link is the VK-anonymous path's whole identity; in WB
+            // mode the creds come from the WB call instead, so demanding it
+            // there is the bug this gate used to show.
+            wbAuthEnabled ? nil : ConfigValidation.vkLink(vkLink),
             ConfigValidation.peerAddress(s.peerAddress),
             ConfigValidation.turnOverride(s.turnServerOverride),
         ]
@@ -325,9 +368,9 @@ private struct ActiveServerControls: View {
         } else if s.useWrapA {
             issues.append(ConfigValidation.wrapAPassword(s.wrapAPassword))
         } else {
-            issues.append(ConfigValidation.wgKey(s.privateKey, label: "Private key", required: true))
-            issues.append(ConfigValidation.wgKey(s.peerPublicKey, label: "Peer public key", required: true))
-            issues.append(ConfigValidation.wgKey(s.presharedKey, label: "Preshared key", required: false))
+            issues.append(ConfigValidation.wgKey(s.privateKey, label: "Приватный ключ", required: true))
+            issues.append(ConfigValidation.wgKey(s.peerPublicKey, label: "Публичный ключ пира", required: true))
+            issues.append(ConfigValidation.wgKey(s.presharedKey, label: "Preshared-ключ", required: false))
             issues.append(ConfigValidation.tunnelAddress(s.tunnelAddress))
             // SRTP+WRAP / SRTP-WRAP-S also need the hex key.
             if (!s.useSrtp && s.useWrap) || s.useWrapS {
@@ -335,6 +378,35 @@ private struct ActiveServerControls: View {
             }
         }
         return issues.compactMap { $0 }.first { $0.severity == .error }?.message
+    }
+
+    /// What WB mode must have before Connect can work, in the order the
+    /// connect flow checks it (TunnelManager.connect: session → callee id →
+    /// "not your own id"). Empty when the mode is ready.
+    ///
+    /// 🚨 THIS IS A GUIDE, NOT A FAST FAIL. The session lives in the
+    /// Keychain, which no `@AppStorage` observes, so this value is a snapshot
+    /// taken at render time: it is only ever shown, never trusted to enable
+    /// or disable. Connect stays tappable and the manager repeats the same
+    /// checks with the truth in hand — the login sheet it can open is exactly
+    /// what a user with no session needs, and a stale "log in first" caption
+    /// over a disabled button would keep it out of reach.
+    private var wbValidationError: String? {
+        if !WBSessionStore.isValid() {
+            return "WB: нет сохранённой сессии. Войдите в Настройки → Вход в WB (окно входа откроется и при подключении)."
+        }
+        let callee = wbCallee.trimmingCharacters(in: .whitespaces)
+        if callee.isEmpty {
+            return "WB: укажите Callee ID — числовой id ВТОРОГО аккаунта WB. Настройки → Вход в WB."
+        }
+        if !callee.allSatisfy({ $0.isNumber }) {
+            return "WB: Callee ID — только цифры, без пробелов и «@»."
+        }
+        if let own = WBSessionStore.validSession().flatMap({ WBSessionStore.jwtUserID($0.accessToken) }),
+           own == callee {
+            return "WB: Callee ID совпадает с вашим аккаунтом — WB не звонит самому себе. Укажите id второго аккаунта."
+        }
+        return nil
     }
 
     /// True when Connect is blocked by a required field being empty/invalid.
@@ -570,14 +642,14 @@ private struct CredsModePicker: View {
     private var caption: String {
         switch mode {
         case .anonymous: return "Без аккаунта: анонимные звонки VK (может потребоваться капча)."
-        case .vk:        return "TURN-креды из cookies VK-аккаунта — без капчи. Аккаунт и сессия: Настройки → VK Account Auth."
-        case .wb:        return "TURN-креды из мгновенного звонка WB Chat. Аккаунт и Callee ID: Настройки → WB Account Auth."
+        case .vk:        return "TURN-креды из cookies VK-аккаунта — без капчи. Аккаунт и сессия: Настройки → Вход в VK."
+        case .wb:        return "TURN-креды из мгновенного звонка WB Chat. Аккаунт и Callee ID: Настройки → Вход в WB."
         }
     }
 
     var body: some View {
         VStack(spacing: 6) {
-            Picker("Creds mode", selection: binding) {
+            Picker("Режим кредов", selection: binding) {
                 ForEach(Mode.allCases) { m in
                     Text(m.rawValue).tag(m)
                 }
@@ -700,11 +772,11 @@ struct SettingsView: View {
         case let .success(created):
             let link = created.joinLink.trimmingCharacters(in: .whitespacesAndNewlines)
             if vkLinkLines.contains(link) {
-                vkCallStatus = "VK returned a link that is already in the list."
+                vkCallStatus = "VK вернул ссылку, которая уже есть в списке."
                 return
             }
             vkLink = ([link] + vkLinkLines).joined(separator: "\n")
-            vkCallStatus = "Call created and added as the first link."
+            vkCallStatus = "Звонок создан и добавлен первым в списке."
         case let .failure(err):
             vkCallStatus = err.userMessage
         }
@@ -724,11 +796,11 @@ struct SettingsView: View {
             // follows it instead of sitting there for all three. Anonymous mode
             // keeps it on purpose — the first line IS the anonymous call.
             if !wbAuthEnabled {
-                Section("VK Call Link") {
+                Section("Ссылка на звонок VK") {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(vkAuthEnabled
-                             ? "VK Call Link(s) — one per line (currently \(vkLinkLines.count))"
-                             : "VK Call Link")
+                             ? "Ссылки на звонки VK — по одной в строке (сейчас \(vkLinkLines.count))"
+                             : "Ссылка на звонок VK")
                             .font(.caption).foregroundColor(.secondary)
                         TextEditor(text: $vkLink)
                             // 38pt was ~1 line — a real join link (vk.ru/call/join/<hash>)
@@ -741,8 +813,8 @@ struct SettingsView: View {
                     if vkAuthEnabled {
                         let n = vkLinkLines.count
                         Text(n == 0
-                             ? "Add at least one call link (one per line). Each adds 2 TURN relays (~20 connections); the first line is also anonymous mode."
-                             : "\(n) link\(n == 1 ? "" : "s") → \(n * 2) TURN relays, up to \(cookieConnCap) connections. First line is also the anonymous-mode call.")
+                             ? "Добавьте хотя бы одну ссылку на звонок (по одной в строке). Каждая даёт 2 TURN-релея (~20 соединений); первая строка — ещё и звонок анонимного режима."
+                             : "Ссылок: \(n) → \(n * 2) TURN-релея, до \(cookieConnCap) соединений. Первая строка — ещё и звонок анонимного режима.")
                             .font(.caption2).foregroundColor(.secondary)
                     }
                     hint(ConfigValidation.vkLink(vkLinkPrimary))
@@ -776,7 +848,7 @@ struct SettingsView: View {
                             .font(.caption2)
                             .foregroundColor(.secondary)
                     }
-                    Text("Creates a new VK call FROM YOUR VK ACCOUNT and puts its link at the top of the field above. This is not anonymous: the call belongs to the account you confirm on the next screen, so a burner is recommended. Created from the saved VK login; the main-screen creds mode may stay on anything (this button only needs the saved login).")
+                    Text("Создаёт новый звонок VK ИЗ ВАШЕГО АККАУНТА VK и ставит его ссылку в начало поля выше. Это не анонимный режим: звонок принадлежит аккаунту, который вы подтвердите на следующем экране, поэтому лучше использовать одноразовый. Звонок создаётся из сохранённого входа в VK; режим кредов на главном экране может быть любым (кнопке нужен только сохранённый вход).")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
@@ -808,9 +880,9 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("Servers")
+                Text("Серверы")
             } footer: {
-                Text("Tap the circle to make a server active; tap the name to edit it. The active server's settings are used when you connect.")
+                Text("Нажмите на кружок, чтобы сделать сервер активным; нажмите на имя, чтобы изменить его. При подключении используются настройки активного сервера.")
             }
 
             // VK Account Auth (non-anonymous cookie path). The MODE is chosen
@@ -819,7 +891,7 @@ struct SettingsView: View {
             if vkAuthEnabled {
                 Section {
                     HStack {
-                        Text("Session")
+                        Text("Сессия")
                         Spacer()
                         Text(vkCookieStatusText)
                             .foregroundColor(vkCookieStatusColor)
@@ -829,19 +901,19 @@ struct SettingsView: View {
                     Button {
                         showVKAuthLogin = true
                     } label: {
-                        Label(vkCookieInfo == nil ? "Log in to VK…" : "Re-login to VK…",
+                        Label(vkCookieInfo == nil ? "Войти в VK…" : "Войти в VK заново…",
                               systemImage: "person.crop.circle.badge.checkmark")
                     }
 
                     if vkCookieInfo != nil {
                         Button(role: .destructive) { showDeleteCookiesConfirm = true } label: {
-                            Label("Delete saved cookies", systemImage: "trash")
+                            Label("Удалить сохранённые cookies", systemImage: "trash")
                         }
                     }
                 } header: {
-                    Text("VK Account Auth")
+                    Text("Вход в VK")
                 } footer: {
-                    Text("VK mode: TURN credentials come from the logged-in account's cookies — no captcha. Log in to a VK account (a burner is recommended) in an embedded browser; 2FA works. Only the session cookies are stored, in the Keychain, never in a backup.")
+                    Text("Режим VK: TURN-креды берутся из cookies залогиненного аккаунта — без капчи. Войдите в аккаунт VK (лучше одноразовый) во встроенном браузере; 2FA работает. В Keychain хранятся только cookies сессии, и они никогда не попадают в бекап.")
                 }
             }
 
@@ -851,7 +923,7 @@ struct SettingsView: View {
             if wbAuthEnabled {
                 Section {
                     HStack {
-                        Text("Session")
+                        Text("Сессия")
                         Spacer()
                         Text(wbSessionStatusText)
                             .foregroundColor(wbSessionStatusColor)
@@ -861,7 +933,7 @@ struct SettingsView: View {
                     Button {
                         showWBAuthLogin = true
                     } label: {
-                        Label(wbSessionInfo == nil ? "Log in to WB…" : "Re-login to WB…",
+                        Label(wbSessionInfo == nil ? "Войти в WB…" : "Войти в WB заново…",
                               systemImage: "person.crop.circle.badge.checkmark")
                     }
 
@@ -871,9 +943,9 @@ struct SettingsView: View {
                     // chat.wb.ru in a browser, open the chat with the second
                     // account — its id is in the profile/URL there.
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Callee ID (second WB account)")
+                        Text("Callee ID (второй аккаунт WB)")
                             .font(.caption).foregroundColor(.secondary)
-                        TextField("WB user id", text: $wbCallee)
+                        TextField("ID пользователя WB", text: $wbCallee)
                             .keyboardType(.numberPad)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
@@ -888,37 +960,37 @@ struct SettingsView: View {
                         .foregroundColor(.secondary)
                     if !wbCallee.trimmingCharacters(in: .whitespaces).isEmpty,
                        wbCallee.trimmingCharacters(in: .whitespaces).contains(where: { !$0.isNumber }) {
-                        Text("Callee ID — только цифры (числовой WB user id).")
+                        Text("Callee ID — только цифры (числовой ID пользователя WB).")
                             .font(.caption)
                             .foregroundColor(.red)
                     }
                     if let own = wbOwnID,
                        !wbCallee.trimmingCharacters(in: .whitespaces).isEmpty,
                        own == wbCallee.trimmingCharacters(in: .whitespaces) {
-                        Text("This is YOUR id — WB rejects self-calls. Enter the id of the second (other) account.")
+                        Text("Это ваш собственный ID — WB отклоняет звонки самому себе. Введите ID второго (другого) аккаунта.")
                             .font(.caption)
                             .foregroundColor(.red)
                     }
 
                     if wbSessionInfo != nil {
                         Button(role: .destructive) { showDeleteWBSessionConfirm = true } label: {
-                            Label("Delete saved WB session", systemImage: "trash")
+                            Label("Удалить сохранённую сессию WB", systemImage: "trash")
                         }
                     }
                 } header: {
-                    Text("WB Account Auth")
+                    Text("Вход в WB")
                 } footer: {
-                    Text("WB mode: TURN credentials are minted from a short WB Chat call that is cancelled immediately. Log in with a phone number + SMS code in the embedded browser; the session (~30 days) is stored only in the Keychain, never in a backup. Callee ID — the second WB account that receives the instant-call; it must differ from yours and be an account you already have a WB Chat conversation with (WB refuses ids outside your contacts: “contact not found”).")
+                    Text("Режим WB: TURN-креды получаются коротким звонком в WB Chat, который сразу отменяется. Войдите по номеру телефона и коду из СМС во встроенном браузере; сессия (~30 дней) хранится только в Keychain и никогда не попадает в бекап. Callee ID — второй аккаунт WB, принимающий мгновенный звонок; он должен отличаться от вашего и состоять с вами в переписке WB Chat (WB отклоняет ID не из списка контактов: «contact not found»).")
                 }
             }
 
             Section {
                 Button(action: handleExport) {
-                    Label("Export Full Backup…", systemImage: "square.and.arrow.up")
+                    Label("Экспорт полного бекапа…", systemImage: "square.and.arrow.up")
                 }
 
                 Button(action: { showImportPicker = true }) {
-                    Label("Import Full Backup…", systemImage: "square.and.arrow.down")
+                    Label("Импорт полного бекапа…", systemImage: "square.and.arrow.down")
                 }
 
                 // 1-Click connection link. Reads a vkturnproxy://… URL
@@ -928,29 +1000,29 @@ struct SettingsView: View {
                 // VKTurnProxyApp.swift. quick_link.py at the repo root
                 // is the generator script.
                 Button(action: handleConnectionLinkPaste) {
-                    Label("Import from Connection Link…", systemImage: "link.badge.plus")
+                    Label("Импорт по ссылке подключения…", systemImage: "link.badge.plus")
                 }
 
                 Button(role: .destructive, action: { showResetConfirm = true }) {
-                    Label("Reset TURN Cache", systemImage: "trash")
+                    Label("Сбросить кеш TURN", systemImage: "trash")
                 }
 
                 Button(role: .destructive, action: { showResetProfileConfirm = true }) {
-                    Label("Reset Captured Browser Profile", systemImage: "trash")
+                    Label("Сбросить сохранённый профиль браузера", systemImage: "trash")
                 }
             } header: {
-                Text("Backup & Restore")
+                Text("Бекап и восстановление")
             } footer: {
                 // Make the sensitivity explicit. Settings + WireGuard
                 // private/preshared keys + cached VK TURN credentials
                 // + captured browser profile give whoever holds the file
                 // the same VPN access the user has — there's no
                 // encryption layer.
-                Text("Backup contains all settings, WireGuard keys, TURN credentials, and the captured browser profile. Treat the exported file as a secret.")
+                Text("Бекап содержит все настройки, ключи WireGuard, TURN-креды и сохранённый профиль браузера. Относитесь к экспортированному файлу как к секрету.")
             }
         }
         .dismissKeyboardOnDrag()
-        .navigationTitle("Settings")
+        .navigationTitle("Настройки")
         // Share sheet for the freshly-exported temp file. Bound to a
         // sheet(item:) so the file is in scope while the sheet is open
         // and gets cleaned up implicitly when SwiftUI sets the binding
@@ -990,11 +1062,11 @@ struct SettingsView: View {
         // we successfully parsed. pendingImportConfig is the parsed
         // AppConfig waiting to be applied; the alert's primary button
         // does the apply.
-        .alert("Import Backup?", isPresented: $showImportConfirm, presenting: pendingImportConfig) { config in
-            Button("Import", role: .destructive) {
+        .alert("Импортировать бекап?", isPresented: $showImportConfirm, presenting: pendingImportConfig) { config in
+            Button("Импортировать", role: .destructive) {
                 applyPendingImport(config)
             }
-            Button("Cancel", role: .cancel) {
+            Button("Отмена", role: .cancel) {
                 pendingImportConfig = nil
             }
         } message: { config in
@@ -1003,17 +1075,17 @@ struct SettingsView: View {
             formatter.dateStyle = .medium
             formatter.timeStyle = .short
             let credCount = config.turnPool?.creds.count ?? 0
-            let profileMark = (config.vkProfile != nil) ? " + browser profile" : ""
+            let profileMark = (config.vkProfile != nil) ? " + профиль браузера" : ""
             // Pre-179 backups carry no `servers` array — they restore as one server.
             let serverCount = config.settings.servers?.count ?? 1
-            return Text("Backup from \(formatter.string(from: date)) with \(serverCount) server(s) and \(credCount) cached TURN cred(s)\(profileMark). This will overwrite all current settings.")
+            return Text("Бекап от \(formatter.string(from: date)): серверов — \(serverCount), кешированных TURN-кредов — \(credCount)\(profileMark). Текущие настройки будут полностью перезаписаны.")
         }
         // Connection link confirm — same shape as the full-backup import
         // alert but applies only the deployment definition (WG keys,
         // vkLink, peerAddress, WRAP key, etc.) without touching the TURN
         // cache or captured browser profile.
-        .alert("Import Connection Link?", isPresented: $showConnectionLinkConfirm, presenting: pendingConnectionLink) { link in
-            Button("Import", role: .destructive) {
+        .alert("Импортировать ссылку подключения?", isPresented: $showConnectionLinkConfirm, presenting: pendingConnectionLink) { link in
+            Button("Импортировать", role: .destructive) {
                 // ONE apply path, shared with the tapped-link importer. This was
                 // a private copy that duplicated the call, the title AND the
                 // body — exactly the drift the extraction exists to prevent.
@@ -1022,7 +1094,7 @@ struct SettingsView: View {
                 alertTitle = ConnectionLinkPrompt.importedTitle
                 alertMessage = msg
             }
-            Button("Cancel", role: .cancel) {
+            Button("Отмена", role: .cancel) {
                 pendingConnectionLink = nil
             }
         } message: { link in
@@ -1031,25 +1103,25 @@ struct SettingsView: View {
         }
         // Reset confirm — destructive button on the alert removes every
         // TURN credential cache (TurnCacheFiles). UserDefaults are untouched.
-        .alert("Reset TURN Cache?", isPresented: $showResetConfirm) {
-            Button("Reset", role: .destructive) {
+        .alert("Сбросить кеш TURN?", isPresented: $showResetConfirm) {
+            Button("Сбросить", role: .destructive) {
                 handleReset()
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Deletes the cached TURN credentials. The pool will be rebuilt on next connect via the regular VK API + captcha flow.")
+            Text("Удаляет кешированные TURN-креды. Пул будет собран заново при следующем подключении обычным путём: VK API + капча.")
         }
         // Reset confirm for vk_profile.json (captured browser fingerprint).
         // The auto-PoW solver falls back to its generated browser_fp until
         // the next manual captcha solve in CaptchaWKWebView re-captures
         // fresh values.
-        .alert("Reset Captured Browser Profile?", isPresented: $showResetProfileConfirm) {
-            Button("Reset", role: .destructive) {
+        .alert("Сбросить сохранённый профиль браузера?", isPresented: $showResetProfileConfirm) {
+            Button("Сбросить", role: .destructive) {
                 handleResetProfile()
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Deletes the captured browser fingerprint used by the auto-PoW captcha solver. Until the next manual captcha solve, the solver will use generated values which VK detects as bot far more often.")
+            Text("Удаляет сохранённый отпечаток браузера, которым пользуется авто-решатель PoW-капчи. До следующего ручного решения капчи решатель будет брать сгенерированные значения, а их VK гораздо чаще считает ботом.")
         }
         // VK account login — embedded WKWebView. On success, harvest remixsid+p
         // into the Keychain (VKCookieStore); the status row flips to Active.
@@ -1084,14 +1156,14 @@ struct SettingsView: View {
                 showVKCallCreate = false
                 switch result {
                 case let .token(t):
-                    vkCallStatus = "Creating the call…"
+                    vkCallStatus = "Создаю звонок…"
                     Task { await createVKCall(token: t) }
                 case .needsLogin:
                     // With a login on record VK refused it (its session may
                     // have ended); without one the rule's own reason applies —
                     // the button is disabled then, so this arm is a defence.
                     vkCallStatus = VKCallCreationGate.reason(vkCallGate)
-                        ?? "VK did not recognise the saved login (its session may have ended). Switch the main-screen mode to VK and log in again (Settings → VK Account Auth), then try again."
+                        ?? "VK не признал сохранённый вход (возможно, сессия закончилась). Переключите режим на главном экране на VK и войдите заново (Настройки → Вход в VK), затем повторите."
                 case let .failed(msg):
                     vkCallStatus = msg
                 case .cancelled:
@@ -1100,18 +1172,18 @@ struct SettingsView: View {
             }
         }
         // Delete-cookies confirm — mirrors the Reset TURN Cache pattern.
-        .alert("Delete saved cookies?", isPresented: $showDeleteCookiesConfirm) {
-            Button("Delete", role: .destructive) { handleDeleteCookies() }
-            Button("Cancel", role: .cancel) {}
+        .alert("Удалить сохранённые cookies?", isPresented: $showDeleteCookiesConfirm) {
+            Button("Удалить", role: .destructive) { handleDeleteCookies() }
+            Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Removes the stored VK session cookies. You'll need to log in again to use VK account auth.")
+            Text("Удаляет сохранённые cookies сессии VK. Для входа через аккаунт VK придётся логиниться заново.")
         }
         // Delete-WB-session confirm — the WB shape of the alert above.
-        .alert("Delete saved WB session?", isPresented: $showDeleteWBSessionConfirm) {
-            Button("Delete", role: .destructive) { handleDeleteWBSession() }
-            Button("Cancel", role: .cancel) {}
+        .alert("Удалить сохранённую сессию WB?", isPresented: $showDeleteWBSessionConfirm) {
+            Button("Удалить", role: .destructive) { handleDeleteWBSession() }
+            Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Removes the stored WB session. You'll need to log in again to use WB account auth.")
+            Text("Удаляет сохранённую сессию WB. Для входа через аккаунт WB придётся логиниться заново.")
         }
         // Keep the session-status row fresh; auto-present login on first enable.
         .onAppear {
@@ -1165,7 +1237,7 @@ struct SettingsView: View {
             let url = try BackupManager.exportToTempFile()
             exportURL = IdentifiableURL(url: url)
         } catch {
-            alertTitle = "Export Failed"
+            alertTitle = "Ошибка экспорта"
             alertMessage = error.localizedDescription
         }
     }
@@ -1176,7 +1248,7 @@ struct SettingsView: View {
             pendingImportConfig = config
             showImportConfirm = true
         } catch {
-            alertTitle = "Import Failed"
+            alertTitle = "Ошибка импорта"
             alertMessage = error.localizedDescription
         }
     }
@@ -1185,11 +1257,11 @@ struct SettingsView: View {
         do {
             try BackupManager.applyConfig(config)
             pendingImportConfig = nil
-            alertTitle = "Import Complete"
+            alertTitle = "Импорт завершён"
             let credCount = config.turnPool?.creds.count ?? 0
-            alertMessage = "Settings restored. TURN cache: \(credCount) slot(s)."
+            alertMessage = "Настройки восстановлены. Кеш TURN: слотов — \(credCount)."
         } catch {
-            alertTitle = "Import Failed"
+            alertTitle = "Ошибка импорта"
             alertMessage = error.localizedDescription
         }
     }
@@ -1204,8 +1276,8 @@ struct SettingsView: View {
     private func handleConnectionLinkPaste() {
         let raw = UIPasteboard.general.string ?? ""
         if raw.isEmpty {
-            alertTitle = "Clipboard Empty"
-            alertMessage = "Copy a vkturnproxy://, wdtt://, freeturn:// or csqtt:// link to the clipboard first, then tap this again."
+            alertTitle = "Буфер обмена пуст"
+            alertMessage = "Сначала скопируйте в буфер обмена ссылку vkturnproxy://, wdtt://, freeturn:// или csqtt://, затем нажмите снова."
             return
         }
         do {
@@ -1223,10 +1295,10 @@ struct SettingsView: View {
     private func handleReset() {
         do {
             try BackupManager.resetTurnCache()
-            alertTitle = "TURN Cache Cleared"
-            alertMessage = "Cached TURN credentials deleted for every transport (native and csqtt). The pool will be rebuilt on next connect."
+            alertTitle = "Кеш TURN очищен"
+            alertMessage = "Кешированные TURN-креды удалены для всех транспортов (native и csqtt). Пул будет собран заново при следующем подключении."
         } catch {
-            alertTitle = "Reset Failed"
+            alertTitle = "Не удалось сбросить"
             alertMessage = error.localizedDescription
         }
     }
@@ -1234,10 +1306,10 @@ struct SettingsView: View {
     private func handleResetProfile() {
         do {
             try BackupManager.resetCapturedProfile()
-            alertTitle = "Captured Browser Profile Cleared"
-            alertMessage = "vk_profile.json deleted. The auto-PoW solver will use generated values until the next manual captcha solve re-captures fresh ones."
+            alertTitle = "Профиль браузера сброшен"
+            alertMessage = "Файл vk_profile.json удалён. Авто-решатель PoW будет брать сгенерированные значения, пока следующее ручное решение капчи не сохранит новые."
         } catch {
-            alertTitle = "Reset Failed"
+            alertTitle = "Не удалось сбросить"
             alertMessage = error.localizedDescription
         }
     }
@@ -1251,12 +1323,12 @@ struct SettingsView: View {
     }
 
     private var vkCookieStatusText: String {
-        guard let info = vkCookieInfo else { return "Not logged in" }
-        if info.expiry <= Date() { return "Expired — re-login" }
+        guard let info = vkCookieInfo else { return "Нет входа" }
+        if info.expiry <= Date() { return "Истёк — войдите заново" }
         let f = DateFormatter()
         f.dateStyle = .medium
         f.timeStyle = .none
-        return "Active · expires \(f.string(from: info.expiry))"
+        return "Активна · до \(f.string(from: info.expiry))"
     }
 
     private var vkCookieStatusColor: Color {
@@ -1271,8 +1343,8 @@ struct SettingsView: View {
     private func handleDeleteCookies() {
         VKCookieStore.delete()
         refreshVKCookieInfo()
-        alertTitle = "Cookies Deleted"
-        alertMessage = "Stored VK session cookies removed."
+        alertTitle = "Cookies удалены"
+        alertMessage = "Сохранённые cookies сессии VK удалены."
     }
 
     // MARK: - WB account auth
@@ -1285,12 +1357,12 @@ struct SettingsView: View {
     }
 
     private var wbSessionStatusText: String {
-        guard let info = wbSessionInfo else { return "Not logged in" }
-        if info.expiry <= Date() { return "Expired — re-login" }
+        guard let info = wbSessionInfo else { return "Нет входа" }
+        if info.expiry <= Date() { return "Истёк — войдите заново" }
         let f = DateFormatter()
         f.dateStyle = .medium
         f.timeStyle = .none
-        var text = "Active · expires \(f.string(from: info.expiry))"
+        var text = "Активна · до \(f.string(from: info.expiry))"
         if let own = WBSessionStore.jwtUserID(info.accessToken) {
             text += " (id \(own))"
         }
@@ -1309,8 +1381,8 @@ struct SettingsView: View {
     private func handleDeleteWBSession() {
         WBSessionStore.delete()
         refreshWBSessionInfo()
-        alertTitle = "WB Session Deleted"
-        alertMessage = "Stored WB session removed."
+        alertTitle = "Сессия WB удалена"
+        alertMessage = "Сохранённая сессия WB удалена."
     }
 }
 
@@ -1407,7 +1479,7 @@ struct StatsView: View {
             // Settings. Reported 2026-07-28: entering a server from Settings
             // bounced back to Settings at random intervals, but only while
             // connected — i.e. only while this flag could move at all.
-            Text("Statistics unavailable — the app can't reach the tunnel extension. The VPN itself is unaffected; see Logs for the reason.")
+            Text("Статистика недоступна — приложение не может связаться с расширением туннеля. На сам VPN это не влияет; причину смотрите в Логах.")
                 .font(.caption)
                 .foregroundColor(.orange)
                 .multilineTextAlignment(.center)
@@ -1427,12 +1499,12 @@ struct StatsView: View {
                 // Internet RTT is measured by the main app itself, so it stays
                 // real even when the extension is unreachable — that contrast
                 // is a useful signal, not an inconsistency.
-                StatBox(title: "Internet", value: live.internetRTTms > 0 ? String(format: "%.0f ms", live.internetRTTms) : "—", sub: nil)
+                StatBox(title: "Интернет", value: live.internetRTTms > 0 ? String(format: "%.0f ms", live.internetRTTms) : "—", sub: nil)
             }
 
             HStack {
-                StatBox(title: "Conns", value: dashed("\(live.stats.activeConns)/\(live.stats.totalConns)"), sub: nil)
-                StatBox(title: "Reconnects", value: dashed("\(live.stats.reconnects)"), sub: nil)
+                StatBox(title: "Соединения", value: dashed("\(live.stats.activeConns)/\(live.stats.totalConns)"), sub: nil)
+                StatBox(title: "Переподключения", value: dashed("\(live.stats.reconnects)"), sub: nil)
                 // The relay-refusal breaker (build 389): shown only once the
                 // relay has answered a 486 this session — a healthy session
                 // never has one, so the row keeps its two boxes. The sub line
@@ -1451,7 +1523,7 @@ struct StatsView: View {
                 // transition since StatsView is gated on .connected).
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     StatBox(
-                        title: "Uptime",
+                        title: "Время работы",
                         value: formatUptime(live.connectedAt.map { context.date.timeIntervalSince($0) }),
                         sub: nil
                     )
@@ -1477,7 +1549,7 @@ struct StatsView: View {
                     // middle number drops below total, some slots have
                     // dead creds and the grower can't refresh them
                     // (typically PoW rate-limited).
-                    title: "Pool",
+                    title: "Пул",
                     value: dashed("\(live.stats.credPoolFilled)/\(live.stats.credPoolWithCreds)/\(live.stats.credPoolSize)/\(live.stats.credPoolDistinctRelays)"),
                     sub: nil
                 )
@@ -1566,10 +1638,10 @@ struct CaptchaWebView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Solve Captcha")
+                Text("Решить капчу")
                     .font(.headline)
                 Spacer()
-                Button("Done") { onDismiss() }
+                Button("Готово") { onDismiss() }
                     .font(.headline)
             }
             .padding()
@@ -1599,7 +1671,7 @@ struct CaptchaWebView: View {
                 if !pageHasContent {
                     VStack(spacing: 16) {
                         ProgressView().scaleEffect(1.3)
-                        Text("Loading captcha…")
+                        Text("Загрузка капчи…")
                             .font(.headline)
                         Text("\(elapsedSec)s")
                             .font(.subheadline)
@@ -2263,7 +2335,7 @@ struct LogsView: View {
             Divider()
 
             HStack {
-                Toggle("Auto-scroll", isOn: $autoScroll)
+                Toggle("Автопрокрутка", isOn: $autoScroll)
                     .font(.caption)
                     .toggleStyle(.switch)
                     .fixedSize()
@@ -2281,19 +2353,19 @@ struct LogsView: View {
                     fallbackFetchedAt = .distantPast
                     logText = ""
                 }) {
-                    Label("Clear", systemImage: "trash")
+                    Label("Очистить", systemImage: "trash")
                         .font(.caption)
                 }
 
                 Button(action: { showShareSheet = true }) {
-                    Label("Share", systemImage: "square.and.arrow.up")
+                    Label("Поделиться", systemImage: "square.and.arrow.up")
                         .font(.caption)
                 }
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
-        .navigationTitle("Logs")
+        .navigationTitle("Логи")
         .onAppear { loadLogs() }
         .onReceive(timer) { _ in loadLogs() }
         .sheet(isPresented: $showShareSheet) {
@@ -2322,9 +2394,10 @@ struct LogsView: View {
             // to the wrong file, and it is the one line they will believe
             // without checking.
             let banner = snapshot.repairedSequences > 0
-                ? "[logdiag] \(snapshot.repairedSequences) invalid byte sequence(s) in this log were "
-                  + "replaced with \u{FFFD} so it could be shown. The RAW bytes are in the Share "
-                  + "export; the text around each \u{FFFD} is what names the writer.\n\n"
+                ? "[logdiag] неверных байтовых последовательностей в этом логе заменено на "
+                  + "\u{FFFD}, чтобы его можно было показать: \(snapshot.repairedSequences). Исходные "
+                  + "байты — в экспорте через «Поделиться»; то, что стоит вокруг каждого \u{FFFD}, "
+                  + "и указывает на источник записи.\n\n"
                 : ""
             logText = banner + truncated(snapshot.text)
             return
@@ -2358,9 +2431,9 @@ struct LogsView: View {
             // read". The bytes were in `status` all along, one line below the
             // sentence that contradicted them.
             let headline = status.currentBytes > 0
-                ? "(NOT empty — the file holds \(status.currentBytes) bytes and NONE of them could be read: "
-                  + "this is a READ failure)"
-                : "(log is empty — waiting for new activity)"
+                ? "(НЕ пусто — в файле \(status.currentBytes) байт, и ни один не удалось прочитать: "
+                  + "это ошибка ЧТЕНИЯ)"
+                : "(лог пуст — ждём новой активности)"
             logText = headline + "\n\n" +
                 "[logdiag] container = \(status.containerPath)\n" +
                 "[logdiag] vpn.log   exists=\(status.currentExists) bytes=\(status.currentBytes)\n" +
@@ -2387,7 +2460,7 @@ struct LogsView: View {
         if !fallbackText.isEmpty {
             logText = truncated(fallbackText)
         } else if logText.isEmpty {
-            logText = "Loading os_log fallback…"
+            logText = "Загрузка запасного вывода os_log…"
         }
 
         let cacheStale = Date().timeIntervalSince(fallbackFetchedAt) > fallbackTTL
@@ -2418,16 +2491,16 @@ struct LogsView: View {
                 // it states which team signed the build and which App Groups it
                 // really has. See AppEntitlements.swift for why this is the
                 // common case (GitHub #7, #8, #59).
-                reason = "App Group container unavailable to main app.\n"
+                reason = "Контейнер App Group недоступен основному приложению.\n"
                        + AppEntitlements.appGroupDiagnosis(required: "group.com.vkturnproxy.app")
             } else if !status.currentExists && !status.archivedExists {
-                reason = "Log file doesn't exist yet at \(status.containerPath)/vpn.log (fresh install or container reset)"
+                reason = "Файла лога ещё нет: \(status.containerPath)/vpn.log (свежая установка или контейнер сброшен)"
             } else if status.currentBytes == 0 && status.archivedBytes <= 0 {
-                reason = "Log file is empty (\(status.containerPath)/vpn.log: 0 bytes; recently cleared, or extension hasn't written since clear)"
+                reason = "Файл лога пуст (\(status.containerPath)/vpn.log: 0 байт; его недавно очистили или расширение ничего не писало после очистки)"
             } else if status.currentBytes < 0 {
-                reason = "Log file unreadable despite existing (\(status.containerPath)/vpn.log; permissions / corruption?)"
+                reason = "Файл лога существует, но не читается (\(status.containerPath)/vpn.log; права доступа или повреждение?)"
             } else {
-                reason = "Log file present but readLogs returned empty (current=\(status.currentBytes)B, archived=\(status.archivedBytes)B at \(status.containerPath))"
+                reason = "Файл лога есть, но readLogs вернул пусто (текущий=\(status.currentBytes)Б, архив=\(status.archivedBytes)Б в \(status.containerPath))"
             }
 
             // The extension's os_log entries can only reach us over the SAME
@@ -2440,21 +2513,21 @@ struct LogsView: View {
             // emit its own App-Group diagnosis; it is visible in a device-wide
             // idevicesyslog capture and absent from this screen.)
             let extensionNote = extensionLogs.isEmpty
-                ? "\nNOTE: no lines from the tunnel extension below — the app "
-                + "could not reach it (same channel as the statistics). Everything "
-                + "shown is from the app process. The extension may well be "
-                + "running; a device-wide log capture would show its lines.\n"
+                ? "\nВНИМАНИЕ: строк расширения туннеля ниже нет — приложение "
+                + "не смогло до него достучаться (тот же канал, что и у статистики). Всё "
+                + "показанное — из процесса приложения. Расширение вполне может "
+                + "работать; его строки покажет системный захват лога с устройства.\n"
                 : ""
 
             var combined = mainAppLogs + extensionLogs
             if combined.isEmpty {
-                combined = "No logs available.\n\nReason: \(reason)\n\n" +
-                    "Try reconnecting the tunnel, or — if the issue persists — " +
-                    "Reset TURN Cache and reconnect to force a fresh log session."
+                combined = "Логов нет.\n\nПричина: \(reason)\n\n" +
+                    "Попробуйте переподключить туннель, а если не поможет — " +
+                    "сбросьте кеш TURN и подключитесь заново, чтобы начать свежую сессию лога."
             } else {
-                combined = "⚠️ Showing os_log fallback (recent ~30 min only, " +
-                    "may be incomplete and out of order).\n" +
-                    "Reason: \(reason)\n" + extensionNote + "\n" +
+                combined = "⚠️ Показан запасной вывод os_log (только примерно "
+                    + "за последние 30 минут, может быть неполным и не по порядку).\n"
+                    + "Причина: \(reason)\n" + extensionNote + "\n" +
                     combined
             }
 
@@ -2472,7 +2545,7 @@ struct LogsView: View {
     private func truncated(_ text: String) -> String {
         guard text.count > maxDisplayChars else { return text }
         let startIndex = text.index(text.endIndex, offsetBy: -maxDisplayChars)
-        return "… (truncated)\n" + String(text[startIndex...])
+        return "… (обрезано)\n" + String(text[startIndex...])
     }
 
     /// Decide what URL to hand to the Share sheet. Default path: the

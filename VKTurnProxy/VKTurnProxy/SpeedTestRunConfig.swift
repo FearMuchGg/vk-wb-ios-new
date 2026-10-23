@@ -84,13 +84,13 @@ enum SpeedTestServerChoice: Equatable {
         case .pinned:
             return nil
         case .automatic:
-            return "Server chosen automatically. Pin one if you want to compare runs — "
-                + "with the VPN on and off especially, since the list is built from the "
-                + "address the internet sees for this device."
+            return "Сервер выбран автоматически. Закрепите один сервер, если хотите сравнивать прогоны — "
+                + "особенно с VPN и без него, ведь список строится по адресу, "
+                + "который интернет видит для этого устройства."
         case let .automaticMoved(from, to):
-            return "Automatic selection moved from server \(from) to \(to) since the last run, "
-                + "so these two results measured different servers and are not comparable. "
-                + "Pin one to compare."
+            return "Автоматический выбор сменил сервер с \(from) на \(to) с прошлого прогона, "
+                + "поэтому эти два результата измеряли разные серверы и несравнимы. "
+                + "Закрепите один сервер, чтобы сравнивать."
         }
     }
 }

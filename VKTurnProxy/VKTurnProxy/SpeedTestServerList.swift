@@ -61,8 +61,8 @@ struct SpeedTestServerList: Equatable {
 
     /// Names whose neighbourhood the ROWS describe — never the current one.
     func header(now: SpeedTestPath) -> String {
-        let whose = fetchedOn == .throughVPN ? "Servers near your EXIT" : "Servers near you"
-        return isStale(now: now) ? "\(whose) — fetched before the route changed" : whose
+        let whose = fetchedOn == .throughVPN ? "Серверы рядом с вашей ТОЧКОЙ ВЫХОДА" : "Серверы рядом с вами"
+        return isStale(now: now) ? "\(whose) — список получен до смены маршрута" : whose
     }
 
     /// The latencies in this list were MEASURED on `fetchedOn`, and latency is
@@ -77,8 +77,8 @@ struct SpeedTestServerList: Equatable {
     func latencyNotice(now: SpeedTestPath) -> String? {
         guard isStale(now: now) else { return nil }
         guard servers.contains(where: { $0.latencyMs > 0 }) else { return nil }
-        return "These latencies were measured while the route was "
-            + "\"\(fetchedOn.rawValue)\". They describe that path, not the one in use now."
+        return "Эти задержки измерялись, когда маршрут был "
+            + "\"\(fetchedOn.rawValue)\". Они описывают тот путь, а не текущий."
     }
 
     /// 🚫 A stale list does NOT clear the pin. Only the LIST is out of date; the
@@ -88,8 +88,8 @@ struct SpeedTestServerList: Equatable {
     /// caption.
     func staleNotice(now: SpeedTestPath) -> String? {
         guard isStale(now: now) else { return nil }
-        return "This list was fetched while the route was \"\(fetchedOn.rawValue)\". "
-            + "Reload it to see servers near where you are now — your pinned server is unaffected."
+        return "Этот список получен, когда маршрут был \"\(fetchedOn.rawValue)\". "
+            + "Обновите его, чтобы увидеть серверы рядом с тем местом, где вы сейчас — закреплённый сервер не изменится."
     }
 }
 

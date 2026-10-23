@@ -37,11 +37,11 @@ struct SpeedTestView: View {
                                         path: runner.pathTrace,
                                         previousServerID: runner.previousServerID)
                 } header: {
-                    Text("Result")
+                    Text("Результат")
                 }
             }
         }
-        .navigationTitle("Speed test")
+        .navigationTitle("Спид-тест")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -53,7 +53,7 @@ struct SpeedTestView: View {
                 SpeedTestServerPicker(serverID: $serverID, serverLabel: $serverLabel)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(serverLabel.isEmpty ? "Auto (nearest)" : serverLabel)
+                    Text(serverLabel.isEmpty ? "Авто (ближайший)" : serverLabel)
                     if !serverID.isEmpty {
                         Text("id \(serverID)")
                             .font(.caption)
@@ -70,27 +70,27 @@ struct SpeedTestView: View {
 
     private var testSection: some View {
         Section {
-            Picker("Direction", selection: $direction) {
-                Text("Download").tag("download")
-                Text("Upload").tag("upload")
-                Text("Both").tag("both")
+            Picker("Направление", selection: $direction) {
+                Text("Скачивание").tag("download")
+                Text("Отдача").tag("upload")
+                Text("Оба").tag("both")
             }
             .pickerStyle(.segmented)
 
-            DisclosureGroup("Parameters", isExpanded: $showParameters) {
-                Picker("Threads", selection: $threads) {
+            DisclosureGroup("Параметры", isExpanded: $showParameters) {
+                Picker("Потоки", selection: $threads) {
                     ForEach(threadChoices, id: \.self) { Text("\($0)").tag($0) }
                 }
-                Stepper("Duration: \(durationSec) s", value: $durationSec, in: 5...60, step: 5)
-                Toggle("Research mode", isOn: $research)
-                Text("Research mode discards a warm-up and reports the raw figure — "
-                     + "confirmed bytes over the time they actually took — so runs at "
-                     + "different thread counts can be compared.")
+                Stepper("Длительность: \(durationSec) с", value: $durationSec, in: 5...60, step: 5)
+                Toggle("Режим исследования", isOn: $research)
+                Text("Режим исследования отбрасывает разогрев и показывает «сырое» значение — "
+                     + "подтверждённые байты за фактически затраченное время, — поэтому прогоны "
+                     + "с разным числом потоков можно сравнивать.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
         } header: {
-            Text("Test")
+            Text("Тест")
         } footer: {
             // 🚨 BOTH HALVES OF THIS USED TO BE FALSE.
             //   - "the engine stops early" is not true in Research mode, whose
@@ -104,15 +104,16 @@ struct SpeedTestView: View {
             //     screen's own warnings are split to avoid. Say what actually
             //     happens instead of promising a stop nothing performs.
             Text(research
-                 ? "Research mode holds the full duration: a warm-up is discarded and the "
-                   + "rest is measured as a fixed window, so runs at different thread counts "
-                   + "can be compared. Keep the app open and on this screen — iOS suspends "
-                   + "the app in the background, which corrupts the timing rather than "
-                   + "stopping the run."
-                 : "Duration is a ceiling: the engine stops early once the rate steadies, so "
-                   + "the result reports how long each direction really ran. Keep the app open "
-                   + "and on this screen — iOS suspends the app in the background, which "
-                   + "corrupts the timing rather than stopping the run.")
+                 ? "Режим исследования выдерживает всю длительность: разогрев отбрасывается, "
+                   + "остальное измеряется фиксированным окном, поэтому прогоны с разным числом "
+                   + "потоков можно сравнивать. Держите приложение открытым и на этом экране — "
+                   + "iOS приостанавливает приложение в фоне, и это портит тайминг, а не "
+                   + "останавливает прогон."
+                 : "Длительность — это потолок: движок останавливается раньше, как только "
+                   + "скорость стабилизируется, поэтому в результате видно, сколько на самом деле "
+                   + "длилось каждое направление. Держите приложение открытым и на этом экране — "
+                   + "iOS приостанавливает приложение в фоне, и это портит тайминг, а не "
+                   + "останавливает прогон.")
         }
     }
 
@@ -123,10 +124,10 @@ struct SpeedTestView: View {
             if runner.isRunning {
                 HStack {
                     ProgressView()
-                    Text(runner.progress.stage.isEmpty ? "Running…" : "Running: \(runner.progress.stage)")
+                    Text(runner.progress.stage.isEmpty ? "Выполняется…" : "Выполняется: \(runner.progress.stage)")
                         .foregroundColor(.secondary)
                     Spacer()
-                    Button("Stop") { runner.cancel() }
+                    Button("Стоп") { runner.cancel() }
                         .foregroundColor(.red)
                 }
                 // Surfaced WHILE running, not only afterwards: if the route
@@ -148,7 +149,7 @@ struct SpeedTestView: View {
                                  threads: threads, direction: direction,
                                  durationSec: durationSec, research: research)
                 } label: {
-                    Text("Run").frame(maxWidth: .infinity)
+                    Text("Запустить").frame(maxWidth: .infinity)
                 }
             }
         }

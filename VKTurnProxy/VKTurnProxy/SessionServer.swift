@@ -71,19 +71,19 @@ enum SessionServerLabel {
         // away, and naming it as connected outlives the truth by a second.
         let live = status == .connected || status == .connecting || status == .reasserting
         guard live else {
-            return ServerCaption(subtitle: "Server: \(selected.name)",
+            return ServerCaption(subtitle: "Сервер: \(selected.name)",
                                  pendingSelection: nil,
                                  cardName: selected.name)
         }
-        let verb = status == .connected ? "Connected to" : "Connecting to"
+        let verb = status == .connected ? "Подключено к" : "Подключение к"
         guard let session else {
             // 🚨 The honest answer, and deliberately NOT the selected server:
             // this is the one case where a session is known to be up and its
             // server is not known. Naming the selection here would be exactly
             // the claim this type exists to prevent.
             return ServerCaption(subtitle: status == .connected
-                                    ? "Connected — server unknown"
-                                    : "Connecting — server unknown",
+                                    ? "Подключено — сервер неизвестен"
+                                    : "Подключение — сервер неизвестен",
                                  pendingSelection: nil,
                                  cardName: "")
         }
@@ -92,7 +92,7 @@ enum SessionServerLabel {
         // a name comparison would then call two different servers equal.
         let pending = session.id == selected.id
             ? nil
-            : "\(selected.name) is selected and will be used on the next connect."
+            : "Выбран сервер \(selected.name) — он будет использован при следующем подключении."
         return ServerCaption(subtitle: "\(verb) \(session.name)",
                              pendingSelection: pending,
                              cardName: session.name)

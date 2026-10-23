@@ -134,13 +134,13 @@ final class SpeedTestRunner: ObservableObject {
                               let err = obj["error"] as? String {
                         failure = err
                     } else {
-                        failure = "could not read the server list"
+                        failure = "не удалось прочитать список серверов"
                     }
                 } else {
-                    failure = "empty server list response"
+                    failure = "пустой ответ со списком серверов"
                 }
             } else {
-                failure = "wgSpeedtestServers returned NULL"
+                failure = "wgSpeedtestServers вернул NULL"
             }
             let fetched = list
             let err = failure
@@ -186,11 +186,11 @@ final class SpeedTestRunner: ObservableObject {
                                   let err = obj["error"] as? String {
                             failure = err
                         } else {
-                            failure = "could not read the search result"
+                            failure = "не удалось прочитать результат поиска"
                         }
                     }
                 } else {
-                    failure = "wgSpeedtestFindServers returned NULL"
+                    failure = "wgSpeedtestFindServers вернул NULL"
                 }
             }
             let results = found
@@ -214,7 +214,7 @@ final class SpeedTestRunner: ObservableObject {
     func start(serverID: String, serverLabel: String, threads: Int,
                direction: String, durationSec: Int, research: Bool) {
         guard !isRunning else {
-            refusal = "A speed test is already running — one at a time, or the two would measure each other."
+            refusal = "Спид-тест уже идёт — только по одному: иначе два прогона начнут измерять друг друга."
             return
         }
         refusal = nil
@@ -241,7 +241,7 @@ final class SpeedTestRunner: ObservableObject {
                 free(UnsafeMutableRawPointer(mutating: ptr))
                 if !msg.isEmpty { startError = msg }
             } else {
-                startError = "wgSpeedtestStart returned NULL"
+                startError = "wgSpeedtestStart вернул NULL"
             }
         }
         if let startError {
@@ -310,8 +310,8 @@ final class SpeedTestRunner: ObservableObject {
             // for — the app and the engine disagreeing about the wire — and it
             // is the one case where the result lines below never run, so
             // without this the log ends at START and says nothing about why.
-            let message = "could not read the engine's progress (\(error)) — the app and the "
-                + "speed-test engine were built from different versions"
+            let message = "не удалось прочитать прогресс движка (\(error)) — приложение и "
+                + "движок спид-теста собраны из разных версий"
             SharedLogger.shared.log("[App] speedtest: ERROR " + SpeedTestLog.clean(message))
             var p = progress
             p.state = "error"

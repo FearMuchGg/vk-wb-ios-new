@@ -41,11 +41,11 @@ enum DirectOutcome: Equatable {
         case .confirmed:
             return nil
         case .noManager:
-            return "VK Turn Proxy could not read its VPN configuration."
+            return "VK Turn Proxy не смог прочитать свою конфигурацию VPN."
         case .notConnected:
-            return "VK Turn Proxy is not connected, so there is nothing to route around."
+            return "VK Turn Proxy не подключён — обходить нечего."
         case .busy:
-            return "A routing change is already in progress."
+            return "Смена маршрутизации уже выполняется."
         case .failed(let m), .unconfirmed(let m):
             return m
         }

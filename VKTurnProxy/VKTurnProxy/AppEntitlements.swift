@@ -96,29 +96,29 @@ struct AppEntitlements: Sendable {
     static func appGroupDiagnosis(required: String) -> String {
         let e = current
         if let err = e.error {
-            return "Could not read this build's entitlements (\(err)). "
-                 + "Cannot tell whether \(required) was granted."
+            return "Не удалось прочитать entitlements этой сборки (\(err)). "
+                 + "Нельзя определить, выдан ли \(required)."
         }
-        let team = e.effectiveTeam ?? "unknown team"
+        let team = e.effectiveTeam ?? "команда неизвестна"
         let groups = e.applicationGroups.isEmpty
-            ? "none" : e.applicationGroups.joined(separator: ", ")
+            ? "нет" : e.applicationGroups.joined(separator: ", ")
         if e.hasAppGroup(required) {
-            return "This build IS entitled to \(required) (team \(team)), "
-                 + "so the container should exist — an unexpected state worth reporting."
+            return "Эта сборка ИМЕЕТ право на \(required) (команда \(team)), "
+                 + "значит контейнер должен существовать — состояние неожиданное, о нём стоит сообщить."
         }
         return """
-        This build is NOT entitled to \(required).
-        Signed by team \(team)\(e.applicationIdentifier.map { " (app id \($0))" } ?? "").
-        App Groups it does have: \(groups).
-        That means the IPA was re-signed by a third party: an App Group belongs to \
-        the team that registered it, so a re-signer cannot carry ours over. Shared \
-        logging, the TURN credential cache and the captured captcha profile are \
-        disabled in this build. Install via TestFlight for a fully working build.
-        DELETE THIS APP FIRST: iOS refuses to install an official build over a \
-        re-signed one, because the signing identity differs — TestFlight only \
-        reports "An error occurred while installing". Deleting the app erases its \
-        settings, so export a Full Backup from Settings beforehand and import it \
-        into the fresh install.
+        Эта сборка НЕ имеет права на \(required).
+        Подписана командой \(team)\(e.applicationIdentifier.map { " (app id \($0))" } ?? "").
+        Доступные App Groups: \(groups).
+        Значит, IPA переподписана сторонней стороной: App Group принадлежит \
+        той команде, что его зарегистрировала, поэтому переподписывающий не может \
+        перенести наш. Общий лог, кеш TURN-кредов и сохранённый профиль капчи в этой \
+        сборке отключены. Для полностью рабочей сборки ставьте через TestFlight.
+        СНАЧАЛА УДАЛИТЕ ЭТО ПРИЛОЖЕНИЕ: iOS отказывается ставить официальную сборку \
+        поверх переподписанной, потому что идентичность подписи отличается — TestFlight \
+        лишь сообщает "An error occurred while installing". Удаление приложения стирает \
+        его настройки, поэтому заранее выгрузите полный бекап в Настройках и импортируйте \
+        его в свежую установку.
         """
     }
 
@@ -139,47 +139,46 @@ struct AppEntitlements: Sendable {
     /// to re-sign would send them to rebuild a thing that is already correct.
     func vpnPermissionDiagnosis() -> String {
         if let err = error {
-            return "Could not read this build's entitlements (\(err)), so this "
-                 + "cannot say whether the VPN entitlement is present. "
-                 + "Please report the model and iOS version."
+            return "Не удалось прочитать entitlements этой сборки (\(err)), поэтому "
+                 + "нельзя сказать, есть ли право на VPN. "
+                 + "Сообщите модель устройства и версию iOS."
         }
-        let team = effectiveTeam ?? "unknown team"
-        let signer = "Signed by team \(team)"
+        let team = effectiveTeam ?? "команда неизвестна"
+        let signer = "Подписана командой \(team)"
                    + (applicationIdentifier.map { " (app id \($0))" } ?? "") + "."
         guard hasPacketTunnelProvider else {
             let modes = networkExtensionModes.isEmpty
-                ? "none" : networkExtensionModes.joined(separator: ", ")
+                ? "нет" : networkExtensionModes.joined(separator: ", ")
             return """
-            This build CANNOT create a VPN configuration: its signature does not \
-            carry com.apple.developer.networking.networkextension = \
-            packet-tunnel-provider. Network Extension modes it does have: \(modes).
+            Эта сборка НЕ МОЖЕТ создать VPN-конфигурацию: в её подписи нет \
+            com.apple.developer.networking.networkextension = \
+            packet-tunnel-provider. Режимы Network Extension, которые есть: \(modes).
             \(signer)
-            iOS refuses every VPN-configuration call on such a build, which is why \
-            no "would like to add VPN configurations" prompt ever appears and every \
-            attempt ends in "permission denied". Nothing in the app can work around \
-            this — the entitlement is granted by the provisioning profile the IPA \
-            was signed with, and only a paid Apple Developer account can enable \
-            Network Extensions on an App ID. A free Apple ID signature (Personal \
-            Team — what 3uTools, AltStore and Sideloadly produce by default) cannot.
-            Install via TestFlight, or re-sign with a paid developer account.
-            DELETE THIS APP FIRST: iOS refuses to install a differently-signed \
-            build over this one and only reports "An error occurred while \
-            installing". Export a Full Backup from Settings beforehand.
+            iOS отклоняет любой вызов создания VPN-конфигурации на такой сборке — поэтому \
+            запрос "would like to add VPN configurations" не появляется, а любая попытка \
+            заканчивается "permission denied". Обойти это из приложения нельзя: право \
+            выдаётся provisioning-профилем, которым подписана IPA, и включить Network \
+            Extensions для App ID может только платный аккаунт Apple Developer. Подпись \
+            бесплатным Apple ID (Personal Team — то, что по умолчанию делают 3uTools, \
+            AltStore и Sideloadly) этого не может.
+            Ставьте через TestFlight или переподпишите платным аккаунтом разработчика.
+            СНАЧАЛА УДАЛИТЕ ЭТО ПРИЛОЖЕНИЕ: iOS отказывается ставить сборку с другой \
+            подписью поверх этой и сообщает только "An error occurred while \
+            installing". Заранее выгрузите полный бекап в Настройках.
             """
         }
         // 🚨 NOT lowercased. A team identifier is case-significant and is exactly
         // what a reader compares against a provisioning profile — "cdmq33vfqc"
         // matches nothing and reads as a different team.
         return """
-        This build IS entitled to run a packet tunnel. \(signer)
-        So the refusal did NOT come from how the IPA was signed, and re-signing \
-        it will not help.
-        Worth checking instead: a leftover "VK Turn Proxy" entry under Settings › \
-        General › VPN & Device Management left by an earlier, differently-signed \
-        install (delete it, then reinstall); whether the device is supervised or \
-        managed by an MDM profile that forbids creating VPN configurations; and \
-        whether a previous "would like to add VPN configurations" prompt was \
-        answered with "Don't Allow".
+        Эта сборка ИМЕЕТ право запускать packet tunnel. \(signer)
+        Значит, отказ пришёл НЕ от того, как подписана IPA, и переподпись не поможет.
+        Что стоит проверить вместо этого: оставшаяся запись "VK Turn Proxy" в \
+        Настройки › Основные › VPN и управление устройством от более ранней установки \
+        с другой подписью (удалите её и переустановите приложение); не управляется ли \
+        устройство профилем MDM, запрещающим создание VPN-конфигураций; и не был ли \
+        предыдущий запрос "would like to add VPN configurations" отклонён ответом \
+        "Don't Allow".
         """
     }
 
@@ -194,17 +193,17 @@ struct AppEntitlements: Sendable {
     /// all this can honestly say.
     func savedConfigurationDiagnosis() -> String {
         """
-        iOS rejected the saved VPN configuration itself, not this app's right to \
-        create one.
-        The usual cause is a "VK Turn Proxy" entry under Settings › General › \
-        VPN & Device Management left behind by an earlier install signed with a \
-        different certificate — iOS will not let this build touch it. Delete that \
-        entry and connect again.
+        iOS отклонил саму сохранённую VPN-конфигурацию, а не право этого приложения \
+        создать её.
+        Обычная причина — запись "VK Turn Proxy" в Настройки › Основные › VPN и \
+        управление устройством, оставшаяся от более ранней установки, подписанной \
+        другим сертификатом: iOS не даёт этой сборке её тронуть. Удалите эту запись \
+        и подключитесь заново.
         """
     }
 
     func savedConfigurationHeadline() -> String {
-        "iOS rejected the saved VPN configuration — see Logs."
+        "Обновление сохранённой VPN-конфигурации отклонено — смотрите Логи."
     }
 
     /// One line for the main screen; the full text above goes to the log.
@@ -215,11 +214,11 @@ struct AppEntitlements: Sendable {
     /// Logs screen, which is copyable and is where the pasteable version lives.
     func vpnPermissionHeadline() -> String {
         if error != nil {
-            return "VPN config refused; this build's entitlements are unreadable — see Logs."
+            return "VPN-конфигурация отклонена: entitlements этой сборки не читаются — смотрите Логи."
         }
         return hasPacketTunnelProvider
-            ? "VPN config refused, though this build IS entitled to a tunnel — see Logs."
-            : "This build was signed without the VPN entitlement, so it cannot create a VPN configuration — see Logs."
+            ? "VPN-конфигурация отклонена, хотя право на туннель у этой сборки есть — смотрите Логи."
+            : "Сборка подписана без права на VPN, поэтому она не может создать VPN-конфигурацию — смотрите Логи."
     }
 
     /// Convenience over the running process. The rules themselves live on the

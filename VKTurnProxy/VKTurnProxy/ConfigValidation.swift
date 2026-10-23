@@ -102,18 +102,18 @@ enum ConfigValidation {
 
     static func vkLink(_ s: String) -> Issue? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { return Issue(.error, "VK call link is required.") }
+        if t.isEmpty { return Issue(.error, "Ссылка на VK-звонок обязательна.") }
         let token = t.split(separator: "/").last.map(String.init) ?? ""
         if token.isEmpty || token == "REPLACE_ME" {
-            return Issue(.warning, "Doesn't look like a VK call link / token.")
+            return Issue(.warning, "Не похоже на ссылку или токен VK-звонка.")
         }
         return nil
     }
 
     static func peerAddress(_ s: String) -> Issue? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { return Issue(.error, "Proxy server is required (host:port).") }
-        if !isHostPort(t) { return Issue(.error, "Must be host:port with a numeric port.") }
+        if t.isEmpty { return Issue(.error, "Сервер прокси обязателен (host:port).") }
+        if !isHostPort(t) { return Issue(.error, "Нужен формат host:port с числовым портом.") }
         return nil
     }
 
@@ -128,17 +128,17 @@ enum ConfigValidation {
         let parts = t.split(whereSeparator: { ",; \n\t\r".contains($0) }).map(String.init)
         let bad = parts.filter { !isHostPort($0) }
         if bad.count == parts.count {
-            return Issue(.warning, "Not a valid IP:port list — it will be ignored (VK's relays are used).")
+            return Issue(.warning, "Неверный список IP:port — он будет проигнорирован (используются релеи VK).")
         }
         if !bad.isEmpty {
-            return Issue(.warning, "Ignored (not IP:port): \(bad.joined(separator: ", ")). The valid entries are used in order.")
+            return Issue(.warning, "Пропущено (не IP:port): \(bad.joined(separator: ", ")). Допустимые записи используются по порядку.")
         }
         return nil
     }
 
     /// Only meaningful in SRTP+WRAP mode.
     static func wrapKeyHex(_ s: String) -> Issue? {
-        if !isHex64(s) { return Issue(.error, "WRAP key must be 64 hex characters (server -gen-wrap-key).") }
+        if !isHex64(s) { return Issue(.error, "Ключ WRAP должен состоять из 64 шестнадцатеричных символов (server -gen-wrap-key).") }
         return nil
     }
 
@@ -146,7 +146,7 @@ enum ConfigValidation {
     /// key and GETCONF authentication (a wrong one is answered with silence).
     static func csqttPassword(_ s: String) -> Issue? {
         if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return Issue(.error, "Server password is required — it is the tunnel's only key.")
+            return Issue(.error, "Пароль сервера обязателен — это единственный ключ туннеля.")
         }
         return nil
     }
@@ -165,9 +165,9 @@ enum ConfigValidation {
     static func csqttDeviceID(_ s: String, onEditScreen: Bool = false) -> Issue? {
         if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if onEditScreen {
-                return Issue(.error, "Device ID is required — the server binds the password to it. Use the one registered on the server, or open this screen again to generate one.")
+                return Issue(.error, "Device ID обязателен — сервер привязывает к нему пароль. Возьмите тот, что зарегистрирован на сервере, или откройте этот экран снова, чтобы сгенерировать новый.")
             }
-            return Issue(.error, "Device ID is required — the server binds the password to it. Open the server in Settings and use the id registered on the server; the edit screen fills an empty field with a new one.")
+            return Issue(.error, "Device ID обязателен — сервер привязывает к нему пароль. Откройте Настройки и выберите сервер: пустое поле заполнится автоматически.")
         }
         return nil
     }
@@ -175,7 +175,7 @@ enum ConfigValidation {
     /// Only meaningful in SRTP-WRAP-A mode.
     static func wrapAPassword(_ s: String) -> Issue? {
         if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return Issue(.error, "Server password is required — derives the obfuscation key and authenticates GETCONF.")
+            return Issue(.error, "Пароль сервера обязателен — из него выводится ключ обфускации, им же подтверждается GETCONF.")
         }
         return nil
     }
@@ -185,10 +185,10 @@ enum ConfigValidation {
     static func wgKey(_ s: String, label: String, required: Bool) -> Issue? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty {
-            return required ? Issue(.error, "\(label) is required (base64 32-byte key).") : nil
+            return required ? Issue(.error, "\(label): обязательное поле (ключ base64 из 32 байт).") : nil
         }
         if !isWgKey(t) {
-            return Issue(required ? .error : .warning, "\(label) must be a base64 32-byte WireGuard key.")
+            return Issue(required ? .error : .warning, "\(label): нужен ключ WireGuard в base64 из 32 байт.")
         }
         return nil
     }
@@ -197,8 +197,8 @@ enum ConfigValidation {
     /// doesn't look like ip/prefix is a (non-blocking) warning.
     static func tunnelAddress(_ s: String) -> Issue? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { return Issue(.error, "Tunnel address is required (e.g. 192.168.102.3/24).") }
-        if !looksLikeCIDR(t) { return Issue(.warning, "Should look like ip/prefix (e.g. 192.168.102.3/24).") }
+        if t.isEmpty { return Issue(.error, "Адрес туннеля обязателен (например, 192.168.102.3/24).") }
+        if !looksLikeCIDR(t) { return Issue(.warning, "Должно быть похоже на ip/prefix (например, 192.168.102.3/24).") }
         return nil
     }
 
@@ -207,7 +207,7 @@ enum ConfigValidation {
         if t.isEmpty { return nil }
         let parts = t.split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init)
         if parts.contains(where: { !looksLikeIP($0) }) {
-            return Issue(.warning, "Should be IP address(es), comma-separated (e.g. 1.1.1.1).")
+            return Issue(.warning, "Должны быть IP-адреса через запятую (например, 1.1.1.1).")
         }
         return nil
     }

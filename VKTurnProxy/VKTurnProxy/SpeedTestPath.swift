@@ -18,9 +18,9 @@ import Foundation
 /// switched while a run is in flight, so sampling it once at the start records
 /// something that may simply not be true of the bytes that were measured.
 enum SpeedTestPath: String, Codable {
-    case throughVPN = "Through VPN"
-    case directMode = "DIRECT mode — outside the tunnel"
-    case vpnOff = "VPN off"
+    case throughVPN = "Через VPN"
+    case directMode = "ПРЯМОЙ режим — вне туннеля"
+    case vpnOff = "VPN выключен"
 
     /// Pure, so the harness can test it. The caller supplies the two facts;
     /// reading them from `TunnelManager` is the view's job, not this type's.
@@ -149,11 +149,11 @@ struct SpeedTestPathTrace: Equatable {
     /// "label it, do not refuse it" decision made visible.
     var label: String {
         switch seen.count {
-        case 0: return "path unknown"
+        case 0: return "маршрут неизвестен"
         case 1: return seen[0].rawValue
         default:
             let names = seen.map(Self.short).joined(separator: " → ")
-            return "PATH CHANGED DURING THE MEASUREMENT (\(names)) — this figure belongs to neither"
+            return "МАРШРУТ СМЕНИЛСЯ ВО ВРЕМЯ ЗАМЕРА (\(names)) — эта цифра не относится ни к одному из них"
         }
     }
 
@@ -161,7 +161,7 @@ struct SpeedTestPathTrace: Equatable {
         switch p {
         case .throughVPN: return "VPN"
         case .directMode: return "DIRECT"
-        case .vpnOff: return "no VPN"
+        case .vpnOff: return "без VPN"
         }
     }
 }

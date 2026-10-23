@@ -37,15 +37,15 @@ enum BackupError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noContainer:
-            return "App Group container is unavailable. Check entitlements."
+            return "Контейнер App Group недоступен. Проверьте entitlements."
         case .writeFailed(let detail):
-            return "Failed to write file: \(detail)"
+            return "Не удалось записать файл: \(detail)"
         case .readFailed(let detail):
-            return "Failed to read file: \(detail)"
+            return "Не удалось прочитать файл: \(detail)"
         case .decodeFailed(let detail):
-            return "Backup file is invalid or corrupted: \(detail)"
+            return "Файл бекапа повреждён или некорректен: \(detail)"
         case .versionMismatch(let v):
-            return "Backup file version \(v) is not supported by this build."
+            return "Версия файла бекапа \(v) не поддерживается этой сборкой."
         }
     }
 }
@@ -53,7 +53,24 @@ enum BackupError: Error, LocalizedError {
 enum BackupManager {
     /// Schema version of AppConfig itself. Bump when the wrapper shape
     /// changes (new top-level fields, restructured settings, etc.).
+    ///
+    /// 🚨 STAYS 1 across the WB-mode additions (`BackupModes`, `wbAuth`,
+    /// `wbCallee`): every one of them is an Optional field, so this build reads
+    /// every file any earlier build wrote. Only a wrapper-shape change — a new
+    /// top-level key that has to be REQUIRED — may bump it, and that would make
+    /// every backup already on every device un-importable in one step.
     static let supportedConfigVersion = 1
+
+    /// The cred path a backup says the device was on. The app really has three
+    /// (see `CredsModePicker` in ContentView) stored as two independent Bool
+    /// keys — "VKAuth" and "WBAuth" — which that picker keeps mutually
+    /// exclusive. A backup import has to land on exactly one of them, so the
+    /// import first collapses whatever the file says into this.
+    enum CredsMode: String {
+        case anonymous
+        case vk
+        case wb
+    }
 
     /// Path to the App Group's creds-pool.json. Mirrors the Go-side
     /// `filepath.Dir(logFilePath) + "/creds-pool.json"` and the Swift-side
@@ -64,6 +81,81 @@ enum BackupManager {
         FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: "group.com.vkturnproxy.app"
         )?.appendingPathComponent("creds-pool.json")
+    }
+
+    // MARK: - Cred mode (anonymous / VK / WB)
+
+    /// Collapses the two independent flags the app stores into the ONE mode
+    /// they encode. WB wins a contradiction: that is the order the picker
+    /// resolves it (a WB connect is the account the user most recently chose,
+    /// and the WB path is the narrower one — a VK cookie on a WB relay is a 401
+    /// anyway, so "both" is already broken and WB is the half that works).
+    static func resolveCredsMode(vk: Bool, wb: Bool) -> CredsMode {
+        if wb { return .wb }
+        if vk { return .vk }
+        return .anonymous
+    }
+
+    /// What mode the FILE says the device was on, or nil for "the file does not
+    /// say" — which is the whole back-compat contract: nil must leave the
+    /// device's current mode untouched, not force anonymous.
+    ///
+    /// Priority: the grouped `modes` (this build's shape) → the flat pair
+    /// (older builds, and ConnectionLink's vocabulary) → nil.
+    static func credsMode(in s: AppSettings) -> CredsMode? {
+        if let m = s.modes {
+            // Inside the group "absent" still means anonymous: a file written
+            // by this build always fills all three, so a group with neither
+            // flag set is a genuine statement that the device was anonymous.
+            // (A hand-edited group that omits `anonymous` too is read the same
+            // way — both flags off IS anonymous, and there is no fourth state.)
+            return resolveCredsMode(vk: m.vk ?? false, wb: m.wb ?? false)
+        }
+        // A flat file: either flag being true names a mode. Both false carries
+        // no intent, so it is treated as absent (nil-preserve) rather than as
+        // "the user was anonymous" — a pre-WB file never had the WB flag at all
+        // and its VKAuth:false must not clear a WB mode on the device.
+        if s.wbAuth == true { return .wb }
+        if s.vkAuth == true { return .vk }
+        return nil
+    }
+
+    /// Writes the cred path into UserDefaults as the TWO flat flags the rest of
+    /// the app reads (`TunnelManager.connect` → TunnelConfig.useWBAuth /
+    /// useCookieAuth; the picker's `@AppStorage`s). Mutually exclusive by
+    /// construction: every branch sets both keys.
+    ///
+    /// Nothing is written when the file says nothing about the mode — see
+    /// `credsMode(in:)`. And `wbCallee` is written whenever the file carries
+    /// one, independent of the mode: it is WB mode's input, not its switch, and
+    /// a file that names a callee for a mode the user switches to LATER should
+    /// still leave that id on the device.
+    static func applyCredsMode(_ s: AppSettings, to d: UserDefaults) {
+        let fromGroup = (s.modes != nil)
+        // The grouped form's callee wins over the flat one when both exist and
+        // disagree — the group is what this build wrote, the flat field is what
+        // older builds wrote (or what a hand-edited file added).
+        let callee = s.modes?.wbCallee ?? s.wbCallee
+        if let callee = callee { d.set(callee, forKey: "WBCallee") }
+
+        guard let mode = credsMode(in: s) else {
+            SharedLogger.shared.log("[AppDebug] Backup: the file names no cred mode — leaving the device's own (vk=\(d.bool(forKey: "VKAuth")), wb=\(d.bool(forKey: "WBAuth")))")
+            return
+        }
+        // A file that claims BOTH flags (only reachable by hand-editing, or by
+        // the pre-picker builds that had independent toggles) is a real
+        // contradiction: say so, because the restore will show WB and the file
+        // said VK too.
+        let contradicts = fromGroup
+            ? ((s.modes?.vk ?? false) && (s.modes?.wb ?? false))
+            : (s.vkAuth == true && s.wbAuth == true)
+        if contradicts {
+            SharedLogger.shared.log("[AppDebug] Backup: 🚨 the file sets BOTH VKAuth and WBAuth — restoring WB only (the picker's precedence); the VK flag is dropped")
+        }
+
+        d.set(mode == .vk, forKey: "VKAuth")
+        d.set(mode == .wb, forKey: "WBAuth")
+        SharedLogger.shared.log("[AppDebug] Backup: cred mode restored as \(mode.rawValue) (source=\(fromGroup ? "modes" : "flat"))")
     }
 
     // MARK: - Build current snapshot
@@ -84,6 +176,21 @@ enum BackupManager {
         // Globals (not per-server). Everything else now lives in `servers`.
         let vkLink = d.string(forKey: "vkLink") ?? ""
         let vkAuth = (d.object(forKey: "VKAuth") as? Bool) ?? false
+        // WB is the THIRD cred path and the only one that was missing from this
+        // snapshot: an export taken in WB mode carried VKAuth=false and nothing
+        // else, so importing it dropped the user to anonymous while their WB
+        // account stayed logged in. Both keys are read unconditionally — unlike
+        // the toggles below they are the MODE, and the mode has to be stated
+        // even when it is off.
+        let wbAuth = (d.object(forKey: "WBAuth") as? Bool) ?? false
+        // An unset WBCallee is exported as ABSENT, not as "": the import side of
+        // this file is nil-preserve, so writing "" into a file would make a
+        // restore CLEAR a callee the user had just typed — the one thing every
+        // other Optional field here is careful not to do. Two locals for the
+        // reason in the comment above the block: an inline `?:`/`??` chain here
+        // is what makes the type-checker slow.
+        let wbCalleeRaw = d.string(forKey: "WBCallee")
+        let wbCallee: String? = (wbCalleeRaw?.isEmpty ?? false) ? nil : wbCalleeRaw
         let liveActivity = (d.object(forKey: "liveActivityEnabled") as? Bool) ?? false
         let liveActivityClock = (d.object(forKey: "liveActivityCompactClock") as? Bool) ?? false
         let mtu = TunnelMTU.stored(in: d)
@@ -109,6 +216,11 @@ enum BackupManager {
         let store = ServerStore.shared
         let servers = store.servers.map { ServerSettings($0) }
         let activeServer = store.activeServer.serverName
+        // The device's mode, collapsed the same way an import collapses a
+        // file's. Written BOTH as the group below and as the flat vkAuth/wbAuth
+        // pair: the group is what this build reads first, the flat pair is what
+        // an older build (or ConnectionLink) understands.
+        let deviceMode = resolveCredsMode(vk: vkAuth, wb: wbAuth)
         let settings = AppSettings(
             vkLink: vkLink,
             servers: servers,
@@ -125,6 +237,14 @@ enum BackupManager {
             uplinkSynthSec: synthSec,
             memstatsFastTicks: fastTicks,
             vkAuth: vkAuth,
+            wbAuth: wbAuth,
+            wbCallee: wbCallee,
+            modes: BackupModes(
+                anonymous: deviceMode == .anonymous,
+                vk: deviceMode == .vk,
+                wb: deviceMode == .wb,
+                wbCallee: wbCallee
+            ),
             liveActivityEnabled: liveActivity,
             liveActivityCompactClock: liveActivityClock,
             uplinkPaceKiB: paceKiB,
@@ -170,7 +290,7 @@ enum BackupManager {
         do {
             data = try encoder.encode(config)
         } catch {
-            throw BackupError.writeFailed("encode: \(error.localizedDescription)")
+            throw BackupError.writeFailed("кодирование: \(error.localizedDescription)")
         }
 
         // Filename includes a timestamp so the user gets distinguishable
@@ -244,7 +364,12 @@ enum BackupManager {
         if let v = s.uplinkSynthMbit { d.set(v, forKey: "uplinkSynthMbit") }
         if let v = s.uplinkSynthSec { d.set(v, forKey: "uplinkSynthSec") }
         if let v = s.memstatsFastTicks { d.set(v, forKey: "memstatsFastTicks") }
-        if let v = s.vkAuth { d.set(v, forKey: "VKAuth") }
+        // The cred path: ONE call writes BOTH flags, so a file can never leave
+        // VKAuth and WBAuth true together (the pair the picker owns, and the
+        // state in which TunnelManager reads WB and VK cookies at the same
+        // time). It also owns WBCallee, which is why no flat `wbAuth` write
+        // appears beside it — a second writer is how the two would drift apart.
+        applyCredsMode(s, to: d)
         if let v = s.liveActivityEnabled { d.set(v, forKey: "liveActivityEnabled") }
         if let v = s.liveActivityCompactClock { d.set(v, forKey: "liveActivityCompactClock") }
         // Clamped on the way in: a hand-edited backup is an untrusted source,
@@ -311,7 +436,7 @@ enum BackupManager {
         do {
             data = try encoder.encode(pool)
         } catch {
-            throw BackupError.writeFailed("encode turn_pool: \(error.localizedDescription)")
+            throw BackupError.writeFailed("кодирование turn_pool: \(error.localizedDescription)")
         }
 
         // tmp+rename mirrors Go-side saveToDisk's atomicity: a reader
@@ -327,7 +452,7 @@ enum BackupManager {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: tmpURL)
         } catch {
             try? FileManager.default.removeItem(at: tmpURL)
-            throw BackupError.writeFailed("write creds-pool.json: \(error.localizedDescription)")
+            throw BackupError.writeFailed("запись creds-pool.json: \(error.localizedDescription)")
         }
         SharedLogger.shared.log("[AppDebug] Backup: restored creds-pool.json with \(pool.creds.count) slots")
 
@@ -374,7 +499,7 @@ enum BackupManager {
         }
         if !result.failed.isEmpty {
             let what = result.failed.keys.sorted().map { "\($0): \(result.failed[$0] ?? "")" }.joined(separator: "; ")
-            throw BackupError.writeFailed("delete TURN cache: \(what)")
+            throw BackupError.writeFailed("удаление кеша TURN: \(what)")
         }
     }
 
@@ -411,18 +536,18 @@ enum BackupManager {
             return try parseCsqttLink(url.absoluteString)
         }
         guard url.scheme?.lowercased() == "vkturnproxy" else {
-            throw BackupError.decodeFailed("URL scheme is not vkturnproxy://")
+            throw BackupError.decodeFailed("схема URL — не vkturnproxy://")
         }
         // Accept both vkturnproxy://import?data=… and the looser
         // vkturnproxy:?data=… form. URL.host is "import" for the first
         // and nil for the second; both should work.
         if let host = url.host, host.lowercased() != "import" {
-            throw BackupError.decodeFailed("URL host must be 'import' (got '\(host)')")
+            throw BackupError.decodeFailed("хост URL должен быть 'import' (получен '\(host)')")
         }
         guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let dataItem = comps.queryItems?.first(where: { $0.name == "data" }),
               let b64 = dataItem.value, !b64.isEmpty else {
-            throw BackupError.decodeFailed("URL is missing the 'data' query parameter")
+            throw BackupError.decodeFailed("в URL нет параметра 'data'")
         }
         return try parseConnectionLinkBase64(b64)
     }
@@ -462,19 +587,19 @@ enum BackupManager {
         let padNeeded = (4 - b64.count % 4) % 4
         b64 += String(repeating: "=", count: padNeeded)
         guard let data = Data(base64Encoded: b64) else {
-            throw BackupError.decodeFailed("Invalid base64 in connection link")
+            throw BackupError.decodeFailed("в ссылке подключения некорректный base64")
         }
         let link: ConnectionLink
         do {
             link = try JSONDecoder().decode(ConnectionLink.self, from: data)
         } catch {
-            throw BackupError.decodeFailed("Connection link JSON: \(error.localizedDescription)")
+            throw BackupError.decodeFailed("JSON ссылки подключения: \(error.localizedDescription)")
         }
         if link.version != supportedConfigVersion {
             throw BackupError.versionMismatch(link.version)
         }
         if link.type != "connection" {
-            throw BackupError.decodeFailed("Expected type=connection, got '\(link.type)'")
+            throw BackupError.decodeFailed("ожидался type=connection, получен '\(link.type)'")
         }
         return link
     }
@@ -506,7 +631,7 @@ enum BackupManager {
     static func parseWdttLink(_ raw: String) throws -> ConnectionLink {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.lowercased().hasPrefix("wdtt://") else {
-            throw BackupError.decodeFailed("URL scheme is not wdtt://")
+            throw BackupError.decodeFailed("схема URL — не wdtt://")
         }
         let body = String(trimmed.dropFirst("wdtt://".count))
         // omittingEmptySubsequences:false keeps positional integrity if a field
@@ -514,7 +639,7 @@ enum BackupManager {
         // field indices line up with his.
         let parts = body.split(separator: ":", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 6 else {
-            throw BackupError.decodeFailed("wdtt:// link needs 6 colon-separated fields, got \(parts.count)")
+            throw BackupError.decodeFailed("в ссылке wdtt:// нужно 6 разделённых двоеточиями полей, получено \(parts.count)")
         }
         let ip = parts[0].trimmingCharacters(in: .whitespaces)
         let dtlsPort = parts[1].trimmingCharacters(in: .whitespaces)
@@ -529,13 +654,13 @@ enum BackupManager {
         let firstHash = stripVkUrl(firstHashRaw)
 
         guard !ip.isEmpty, !dtlsPort.isEmpty, Int(dtlsPort) != nil else {
-            throw BackupError.decodeFailed("wdtt:// link has an invalid IP or DTLS port")
+            throw BackupError.decodeFailed("в ссылке wdtt:// некорректный IP или порт DTLS")
         }
         guard !password.isEmpty else {
-            throw BackupError.decodeFailed("wdtt:// link is missing the tunnel password")
+            throw BackupError.decodeFailed("в ссылке wdtt:// нет пароля туннеля")
         }
         guard !firstHash.isEmpty else {
-            throw BackupError.decodeFailed("wdtt:// link is missing the VK hash")
+            throw BackupError.decodeFailed("в ссылке wdtt:// нет VK-хеша")
         }
 
         let settings = ConnectionSettings(
@@ -627,7 +752,7 @@ enum BackupManager {
     static func parseCsqttLink(_ raw: String) throws -> ConnectionLink {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.lowercased().hasPrefix("csqtt://") else {
-            throw BackupError.decodeFailed("URL scheme is not csqtt://")
+            throw BackupError.decodeFailed("схема URL — не csqtt://")
         }
         var host = "", port = "", password = "", firstHash = "", device = ""
         var fragment: String? = nil
@@ -640,11 +765,11 @@ enum BackupManager {
             let (link, frag) = ConnectionLinkFragment.split(trimmed)
             fragment = frag
             guard let comps = URLComponents(string: link) else {
-                throw BackupError.decodeFailed("csqtt:// link is not a valid URL")
+                throw BackupError.decodeFailed("ссылка csqtt:// — не корректный URL")
             }
             let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
             if let v = q["v"], let n = Int(v), n != 2 {
-                throw BackupError.decodeFailed("Unsupported csqtt:// version \(n) (expected 2)")
+                throw BackupError.decodeFailed("неподдерживаемая версия csqtt:// \(n) (ожидалась 2)")
             }
             host = q["host"] ?? ""
             port = q["peer"] ?? ""
@@ -658,13 +783,13 @@ enum BackupManager {
             // password containing "@" survives, then on the last ":".
             let body = String(trimmed.dropFirst("csqtt://".count))
             guard let at = body.lastIndex(of: "@") else {
-                throw BackupError.decodeFailed("csqtt:// link needs <password>@<host>:<port>")
+                throw BackupError.decodeFailed("ссылка csqtt:// требует <password>@<host>:<port>")
             }
             password = String(body[..<at]).removingPercentEncoding ?? String(body[..<at])
             let (hp, frag) = ConnectionLinkFragment.split(String(body[body.index(after: at)...]))
             fragment = frag
             guard let colon = hp.lastIndex(of: ":") else {
-                throw BackupError.decodeFailed("csqtt:// link needs <host>:<port>")
+                throw BackupError.decodeFailed("ссылка csqtt:// требует <host>:<port>")
             }
             host = String(hp[..<colon])
             port = String(hp[hp.index(after: colon)...])
@@ -673,10 +798,10 @@ enum BackupManager {
         port = port.trimmingCharacters(in: .whitespaces)
         firstHash = stripVkUrl(firstHash)
         guard !host.isEmpty, Int(port) != nil else {
-            throw BackupError.decodeFailed("csqtt:// link has an invalid host or port")
+            throw BackupError.decodeFailed("в ссылке csqtt:// некорректный хост или порт")
         }
         guard !password.isEmpty else {
-            throw BackupError.decodeFailed("csqtt:// link is missing the password")
+            throw BackupError.decodeFailed("в ссылке csqtt:// нет пароля")
         }
         var settings = ConnectionSettings(
             privateKey: nil, peerPublicKey: nil, presharedKey: nil,
@@ -725,13 +850,13 @@ enum BackupManager {
     static func parseFreeturnLink(_ raw: String) throws -> ConnectionLink {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.lowercased().hasPrefix("freeturn://") else {
-            throw BackupError.decodeFailed("URL scheme is not freeturn://")
+            throw BackupError.decodeFailed("схема URL — не freeturn://")
         }
         var body = String(trimmed.dropFirst("freeturn://".count))
         // .onOpenURL can hand back an authority-only URL with a trailing slash.
         while body.hasSuffix("/") { body = String(body.dropLast()) }
         guard !body.isEmpty else {
-            throw BackupError.decodeFailed("freeturn:// link has an empty payload")
+            throw BackupError.decodeFailed("в ссылке freeturn:// пустой payload")
         }
         // base64url (RawURLEncoding) → standard base64 with padding, then decode.
         var b64 = body.replacingOccurrences(of: "-", with: "+")
@@ -740,18 +865,18 @@ enum BackupManager {
         b64 += String(repeating: "=", count: padNeeded)
         guard let data = Data(base64Encoded: b64),
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw BackupError.decodeFailed("freeturn:// link payload is not valid base64url JSON")
+            throw BackupError.decodeFailed("payload ссылки freeturn:// — не корректный base64url JSON")
         }
 
         // Version gate — free-turn's currentVersion == 1.
         if let v = obj["v"] as? Int, v != 1 {
-            throw BackupError.decodeFailed("Unsupported freeturn:// version \(v) (expected 1)")
+            throw BackupError.decodeFailed("неподдерживаемая версия freeturn:// \(v) (ожидалась 1)")
         }
 
         // peer (host:port) → peerAddress. free-turn marks -peer mandatory.
         let peer = (obj["peer"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
         guard !peer.isEmpty else {
-            throw BackupError.decodeFailed("freeturn:// link is missing the peer (server) address")
+            throw BackupError.decodeFailed("в ссылке freeturn:// нет адреса сервера")
         }
 
         // transport (tcp|udp to the TURN relay) → useUDP. Absent = nil-preserve.

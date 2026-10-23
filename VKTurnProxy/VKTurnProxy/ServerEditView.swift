@@ -84,36 +84,36 @@ struct ServerEditView: View {
     }
     private var connectionsLabel: String {
         if vkAuthEnabled && draft.numConnections > cookieConnCap {
-            return "Connections: \(draft.numConnections) → \(cookieConnCap) (add call links)"
+            return "Соединения: \(draft.numConnections) → \(cookieConnCap) (добавьте call-ссылки)"
         }
-        if vkAuthEnabled { return "Connections: \(draft.numConnections) (max \(cookieConnCap))" }
-        return "Connections: \(draft.numConnections)"
+        if vkAuthEnabled { return "Соединения: \(draft.numConnections) (макс. \(cookieConnCap))" }
+        return "Соединения: \(draft.numConnections)"
     }
 
     var body: some View {
         Form {
-            Section("Server name") {
-                TextField("Server name", text: $draft.serverName)
+            Section("Имя сервера") {
+                TextField("Имя сервера", text: $draft.serverName)
                     .disableAutocorrection(true)
             }
 
-            Section("Transport") {
+            Section("Транспорт") {
                 // Proxy Server (peerAddress) applies to ALL modes — incl.
                 // SRTP-WRAP-A, where it is the amurcanov DTLS server address
                 // (only the WireGuard-keys section below is hidden in WRAP-A,
                 // since those are minted server-side via GETCONF).
-                TextField("Proxy Server (host:port)", text: $draft.peerAddress)
+                TextField("Прокси-сервер (host:port)", text: $draft.peerAddress)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                 hint(ConfigValidation.peerAddress(draft.peerAddress))
 
-                TextField("TURN servers (IP:port, comma-separated, optional)", text: $draft.turnServerOverride)
+                TextField("TURN-серверы (IP:port через запятую, необязательно)", text: $draft.turnServerOverride)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .keyboardType(.numbersAndPunctuation)
                 hint(ConfigValidation.turnOverride(draft.turnServerOverride))
 
-                Picker("Server mode", selection: mode) {
+                Picker("Режим сервера", selection: mode) {
                     ForEach(ServerMode.allCases) { m in Text(m.label).tag(m) }
                 }
 
@@ -121,12 +121,12 @@ struct ServerEditView: View {
                 // ViewBuilder 10-child limit.
                 Group {
                     if mode.wrappedValue == .srtpWrap {
-                        SecureField("WRAP key (64 hex chars)", text: $draft.wrapKeyHex)
+                        SecureField("WRAP-ключ (64 hex-символа)", text: $draft.wrapKeyHex)
                             .autocapitalization(.none).disableAutocorrection(true)
                         hint(ConfigValidation.wrapKeyHex(draft.wrapKeyHex))
                     }
                     if mode.wrappedValue == .srtpWrapA {
-                        SecureField("Server password", text: $draft.wrapAPassword)
+                        SecureField("Пароль сервера", text: $draft.wrapAPassword)
                             .autocapitalization(.none).disableAutocorrection(true)
                         hint(ConfigValidation.wrapAPassword(draft.wrapAPassword))
                         // The server keys the WireGuard peer it mints on this
@@ -135,7 +135,7 @@ struct ServerEditView: View {
                             .autocapitalization(.none).disableAutocorrection(true)
                     }
                     if mode.wrappedValue == .csqtt {
-                        SecureField("Server password", text: $draft.csqttPassword)
+                        SecureField("Пароль сервера", text: $draft.csqttPassword)
                             .autocapitalization(.none).disableAutocorrection(true)
                         hint(ConfigValidation.csqttPassword(draft.csqttPassword))
                         // The server binds an unbound password to this value;
@@ -146,21 +146,21 @@ struct ServerEditView: View {
                         TextField("Device ID", text: $draft.csqttDeviceID)
                             .autocapitalization(.none).disableAutocorrection(true)
                         hint(ConfigValidation.csqttDeviceID(draft.csqttDeviceID, onEditScreen: true))
-                        Text("csqtt has no key exchange: the password is the tunnel's only key, so traffic recorded today can be decrypted by anyone who learns it later (no forward secrecy). The other modes do not have this property.")
+                        Text("В csqtt нет обмена ключами: пароль — единственный ключ туннеля, поэтому записанный сегодня трафик сможет расшифровать любой, кто узнает пароль позже (нет forward secrecy). У остальных режимов такого свойства нет.")
                             .font(.caption)
                             .foregroundColor(.orange)
                         // Build 438: the bounded relay write (pkg/csqtt/stall.go).
                         // Off is the write path of every build before it.
-                        Toggle("Bounded relay writes", isOn: $draft.csqttBoundedWrites)
-                        Text("A relay that stops taking bytes is restarted after a second instead of holding every connection's traffic until the liveness rule restarts it (35–60 s). Off: a write waits as long as the relay makes it (the behaviour before build 438).")
+                        Toggle("Ограниченная запись через relay", isOn: $draft.csqttBoundedWrites)
+                        Text("Relay, который перестал принимать байты, перезапускается через секунду, вместо того чтобы держать трафик всех соединений до срабатывания правила живости (35–60 с). Выкл.: запись ждёт столько, сколько ждёт её relay (поведение до сборки 438).")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
                     if mode.wrappedValue == .srtpWrapS {
-                        SecureField("WRAP key (64 hex chars)", text: $draft.wrapKeyHex)
+                        SecureField("WRAP-ключ (64 hex-символа)", text: $draft.wrapKeyHex)
                             .autocapitalization(.none).disableAutocorrection(true)
                         hint(ConfigValidation.wrapKeyHex(draft.wrapKeyHex))
-                        Picker("Obfuscation profile", selection: $draft.obfProfile) {
+                        Picker("Профиль обфускации", selection: $draft.obfProfile) {
                             Text("rtpopus").tag("rtpopus")
                             Text("rtpopus2").tag("rtpopus2")
                             Text("rtpopus3").tag("rtpopus3")
@@ -170,9 +170,9 @@ struct ServerEditView: View {
                     }
                 }
 
-                Toggle("Use UDP transport to TURN", isOn: $draft.useUDP)
+                Toggle("UDP-транспорт до TURN", isOn: $draft.useUDP)
                 Stepper(connectionsLabel, value: $draft.numConnections, in: 1...connectionsUpperBound)
-                Stepper("Cred pool cooldown: \(draft.credPoolCooldownSeconds) s",
+                Stepper("Пауза пула учётных данных: \(draft.credPoolCooldownSeconds) с",
                         value: $draft.credPoolCooldownSeconds, in: 30...600, step: 30)
             }
 
@@ -182,19 +182,19 @@ struct ServerEditView: View {
             // hands out the tunnel IP and DNS), so hide the section in both.
             if mode.wrappedValue != .srtpWrapA && mode.wrappedValue != .csqtt {
                 Section("WireGuard") {
-                    SecureField("Private Key (base64)", text: $draft.privateKey)
+                    SecureField("Приватный ключ (base64)", text: $draft.privateKey)
                         .autocapitalization(.none).disableAutocorrection(true)
-                    hint(ConfigValidation.wgKey(draft.privateKey, label: "Private key", required: true))
-                    TextField("Peer Public Key (base64)", text: $draft.peerPublicKey)
+                    hint(ConfigValidation.wgKey(draft.privateKey, label: "Приватный ключ", required: true))
+                    TextField("Публичный ключ пира (base64)", text: $draft.peerPublicKey)
                         .autocapitalization(.none).disableAutocorrection(true)
-                    hint(ConfigValidation.wgKey(draft.peerPublicKey, label: "Peer public key", required: true))
-                    SecureField("Preshared Key (base64)", text: $draft.presharedKey)
+                    hint(ConfigValidation.wgKey(draft.peerPublicKey, label: "Публичный ключ пира", required: true))
+                    SecureField("Preshared-ключ (base64)", text: $draft.presharedKey)
                         .autocapitalization(.none).disableAutocorrection(true)
-                    hint(ConfigValidation.wgKey(draft.presharedKey, label: "Preshared key", required: false))
-                    TextField("Tunnel Address", text: $draft.tunnelAddress)
+                    hint(ConfigValidation.wgKey(draft.presharedKey, label: "Preshared-ключ", required: false))
+                    TextField("Адрес туннеля", text: $draft.tunnelAddress)
                         .autocapitalization(.none)
                     hint(ConfigValidation.tunnelAddress(draft.tunnelAddress))
-                    TextField("DNS Servers", text: $draft.dnsServers)
+                    TextField("DNS-серверы", text: $draft.dnsServers)
                         .autocapitalization(.none)
                     hint(ConfigValidation.dnsServers(draft.dnsServers))
                 }
@@ -203,19 +203,19 @@ struct ServerEditView: View {
             Section {
                 Button {
                     draft = store.addNew()
-                } label: { Label("New server", systemImage: "plus") }
+                } label: { Label("Новый сервер", systemImage: "plus") }
 
                 Button {
                     if let c = store.copy(draft.id) { draft = c }
-                } label: { Label("Copy server", systemImage: "doc.on.doc") }
+                } label: { Label("Копировать сервер", systemImage: "doc.on.doc") }
 
                 Button(role: .destructive) {
                     store.delete(draft.id)
                     dismiss()
-                } label: { Label("Delete server", systemImage: "trash") }
+                } label: { Label("Удалить сервер", systemImage: "trash") }
                     .disabled(store.servers.count <= 1)
             } footer: {
-                Text("New creates a server with default settings. Copy duplicates this one. The last server can't be deleted. vkLink and VK account auth are global (Settings screen), not per-server.")
+                Text("«Новый сервер» создаёт сервер с настройками по умолчанию. «Копировать» дублирует текущий. Последний сервер удалить нельзя. vkLink и вход в аккаунт VK задаются глобально (экран «Вход в VK»), а не для каждого сервера.")
             }
         }
         .dismissKeyboardOnDrag()

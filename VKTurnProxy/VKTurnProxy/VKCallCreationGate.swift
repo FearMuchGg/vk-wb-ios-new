@@ -42,9 +42,9 @@ enum VKCallCreationGate {
         case .available:
             return nil
         case .noLogin:
-            return "Unavailable without a saved VK login. Switch the main-screen mode to VK and log in (Settings → VK Account Auth); the mode may be switched back afterwards — the saved login is what the call is created from."
+            return "Недоступно: нет сохранённого входа в VK. Переключите режим на главном экране на VK и войдите (Настройки → Вход в VK); после этого режим можно переключить обратно — звонок создаётся из сохранённого входа."
         case .loginExpired:
-            return "The saved VK login has expired. Log in again in Settings → VK Account Auth (switch the main-screen mode to VK first; switch it back afterwards)."
+            return "Срок сохранённого входа в VK истёк. Войдите заново в Настройках → Вход в VK (сначала переключите режим на главном экране на VK, потом переключите обратно)."
         }
     }
 }
