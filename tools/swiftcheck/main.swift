@@ -4342,6 +4342,38 @@ do {
     } else {
         check(false, "🚨 the stop-during-start outcome must be an NSError (stoppedDuringStartError) — the text crosses to the app in userInfo, like the watchdog reasons")
     }
+    // 🚨 THE ENUM'S OWN ERRORS MUST CROSS THE BOUNDARY TOO. A plain Swift enum
+    //    bridges to NSError as code 0 and an EMPTY userInfo, and it is that
+    //    bridged value — not the enum — that iOS hands back through
+    //    fetchLastDisconnectError/`cancelTunnelWithError`. Without CustomNSError
+    //    all six failures reached the user as one bare "(PacketTunnel VPNError
+    //    error 0)" (the report of 2026-10-24): six unrelated causes, one
+    //    unreadable message, and the same `[PacketTunnel 0]` in the log.
+    //    The conformance alone would still not be enough — the CODE must be
+    //    distinct per case — so both are pinned, and the switch is counted so a
+    //    case added later cannot silently answer somebody else's number.
+    if let decl = provider.range(of: "enum VPNError: Error, LocalizedError, CustomNSError {") {
+        let body = String(provider[decl.upperBound...].prefix(2500))
+        check(body.contains("static var errorDomain: String")
+              && body.contains("PacketTunnel.VPNError")
+              && body.contains("var errorUserInfo: [String: Any]")
+              && body.contains("NSLocalizedDescriptionKey"),
+              "🚨 VPNError conforms to CustomNSError, keeps the PacketTunnel.VPNError domain and carries its text in NSLocalizedDescriptionKey — a plain LocalizedError's text never crosses to the app and its code is always 0")
+        if let codes = body.range(of: "var errorCode: Int {"),
+           let after = body.range(of: "var errorUserInfo:", range: codes.upperBound..<body.endIndex) {
+            let arms = String(body[codes.upperBound..<after.lowerBound])
+            let caseArms = arms.components(separatedBy: "return ").count - 1
+            // Six cases, six arms, no default — the numbers are what a report is
+            // diagnosed by, so two cases sharing one (or a default swallowing a
+            // case added later) reintroduces the very ambiguity this fixes.
+            check(caseArms == 6 && !arms.contains("default:"),
+                  "🚨 VPNError.errorCode answers a DISTINCT number per case and has no default arm — a shared or defaulted code is the code-0 failure one level up, where it is harder to see (\(caseArms) arms, want 6)")
+        } else {
+            check(false, "🚨 VPNError has no errorCode — the bridged code would be 0 for every case")
+        }
+    } else {
+        check(false, "🚨 VPNError must declare CustomNSError — without it every tunnel-start failure reaches the app as an empty code-0 error")
+    }
 }
 
 print("The proxy-config log line — secrets leave it STRUCTURALLY, never by a pattern over the text")

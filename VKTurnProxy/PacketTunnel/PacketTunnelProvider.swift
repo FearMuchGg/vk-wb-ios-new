@@ -1513,7 +1513,21 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
 // MARK: - Errors
 
-enum VPNError: Error, LocalizedError {
+/// 🚨 `CustomNSError` IS NOT DECORATION — WITHOUT IT THE APP CANNOT SAY WHY THE
+/// TUNNEL DIED. A plain Swift enum bridges to NSError as code 0 with an empty
+/// userInfo, and it is that bridged NSError — not this enum — that crosses to
+/// the app, because `errorDescription` is computed on access and does not
+/// survive the process boundary. Every one of the six branches below therefore
+/// reached the user as the same bare "(PacketTunnel VPNError error 0)", which
+/// is what the user's report of 2026-10-24 shows: the reason was not merely
+/// cryptic, it was ABSENT, and six unrelated causes were indistinguishable both
+/// on screen and in the log line `Туннель остановился: … [PacketTunnel 0]`.
+///
+/// With the conformance each case carries its own code AND its text in
+/// `NSLocalizedDescriptionKey`, the two things the app's `failureText` reads —
+/// the same shape `stoppedDuringStartError` and `csqttStopError` already use,
+/// and for the same reason.
+enum VPNError: Error, LocalizedError, CustomNSError {
     case noConfiguration
     case invalidConfiguration
     case noTunDevice
@@ -1525,14 +1539,43 @@ enum VPNError: Error, LocalizedError {
     /// datapath is gone while every status still reads healthy.
     case tunDescriptorMoved
 
+    /// Kept as the domain iOS has been logging all along, so an old report
+    /// still greps: the pair in the log line is "PacketTunnel.VPNError N", and
+    /// only the code changes meaning.
+    static var errorDomain: String { "PacketTunnel.VPNError" }
+
+    /// 🚨 DISTINCT PER CASE, and never renumbered casually: this code is the
+    /// one thing that survives the boundary regardless of how iOS treats
+    /// userInfo, so it is what a report is diagnosed by.
+    var errorCode: Int {
+        switch self {
+        case .noConfiguration: return 1
+        case .invalidConfiguration: return 2
+        case .noTunDevice: return 3
+        case .backendFailed: return 4
+        case .bootstrapTimeout: return 5
+        case .tunDescriptorMoved: return 6
+        }
+    }
+
+    var errorUserInfo: [String: Any] {
+        [NSLocalizedDescriptionKey: errorDescription ?? "VPN error \(errorCode)"]
+    }
+
     var errorDescription: String? {
         switch self {
-        case .noConfiguration: return "No provider configuration found"
-        case .invalidConfiguration: return "Invalid or missing configuration fields"
-        case .noTunDevice: return "Could not find TUN file descriptor"
-        case .backendFailed(let code): return "WireGuard backend failed with code \(code)"
-        case .bootstrapTimeout: return "VK bootstrap did not complete within 120s (captcha may be required)"
-        case .tunDescriptorMoved: return "Switching routing replaced the tunnel interface — reconnecting"
+        case .noConfiguration:
+            return "Расширение не получило конфигурацию туннеля (профиль без настроек — переподключитесь)"
+        case .invalidConfiguration:
+            return "В конфигурации не хватает обязательных полей (wg_config / proxy_config)"
+        case .noTunDevice:
+            return "Не удалось открыть TUN-интерфейс"
+        case .backendFailed(let code):
+            return "Бэкенд туннеля завершился с кодом \(code)"
+        case .bootstrapTimeout:
+            return "VK-бутстрап не завершился за 120 с (возможно, требуется капча)"
+        case .tunDescriptorMoved:
+            return "Смена маршрутизации заменила TUN-интерфейс — переподключение"
         }
     }
 }
