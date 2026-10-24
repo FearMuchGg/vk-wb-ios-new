@@ -222,6 +222,42 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         shared.set(msg, forKey: key)
     }
 
+    // WHY a start failed, put where the app can certainly read it.
+    //
+    // 🚨 THE ERROR OBJECT IS NOT THAT PLACE. Make `VPNError` a `CustomNSError`
+    // with a distinct code per case (2026-10-24, first attempt), and the user's
+    // next report was the SAME "(PacketTunnel VPNError error 0)" — code 0, which
+    // is precisely the value a plain Swift enum bridges to. Whatever iOS hands
+    // the app through `fetchLastDisconnectError`/the start's completion is
+    // therefore not the value this file built: the boundary reconstructs an
+    // error of its own, and our `errorUserInfo` does not survive the trip.
+    //
+    // So the words go into the App Group — the one channel the two processes
+    // share by construction — before the start completes on its error. The app
+    // prefers them to anything iOS hands back, and names them as the extension's
+    // own record so a stale binary (which writes nothing) is distinguishable
+    // from a reason the extension chose not to give.
+    private static let startFailureKey = "tunnel_start_failure"
+
+    private func persistStartFailure(_ error: Error) {
+        guard let shared = UserDefaults(suiteName: Self.sharedDefaultsSuiteName) else { return }
+        let ns = error as NSError
+        shared.set([
+            "at": Date().timeIntervalSince1970,
+            "domain": ns.domain,
+            "code": ns.code,
+            "text": error.localizedDescription,
+        ], forKey: Self.startFailureKey)
+        logMsg("start failure for the app: \(ns.domain) \(ns.code) — \(error.localizedDescription)")
+    }
+
+    /// Drops any earlier reason. Every start begins here, so a reason can only
+    /// ever describe the start that is failing right now — the app must never
+    /// caption a fresh attempt with the previous one's cause.
+    static func clearStartFailure() {
+        UserDefaults(suiteName: sharedDefaultsSuiteName)?.removeObject(forKey: startFailureKey)
+    }
+
     // Starts the background session-rejection watchdog (cookie and WB modes).
     // Every 20s it asks Go for the fatal-auth message (wgGetAuthError returns
     // the WB fatal first when WB mode is on, else the cookie one); on a
@@ -329,6 +365,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                            _ completionHandler: (Error?) -> Void) {
         let stopped = stopRequested
         logMsg(stopped ? "\(stage): the tunnel was stopped during the start — tearing down whatever stopTunnel has not yet" : line)
+        // The reason goes to the App Group BEFORE the completion: the app reads
+        // it at the .disconnected transition that follows, and the error object
+        // it is also handed does not carry our words across (see
+        // persistStartFailure). A stop is not a failure — it answers with its own
+        // NSError and must not leave a stale reason behind for the next start.
+        if stopped {
+            Self.clearStartFailure()
+        } else {
+            persistStartFailure(error)
+        }
         stopAuthErrorWatchdog()
         stopPathMonitoring()
         backend.turnOff()
@@ -350,6 +396,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // behavior.
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         logMsg("startTunnel called (build \(build))")
+        // A reason belongs to the start that wrote it — never to the next one.
+        Self.clearStartFailure()
         backendLock.lock()
         _stopRequested = false
         backendLock.unlock()
@@ -371,6 +419,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
         guard let config = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration else {
             logMsg("ERROR: no provider configuration")
+            persistStartFailure(VPNError.noConfiguration)
             completionHandler(VPNError.noConfiguration)
             return
         }
@@ -378,6 +427,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let wgConfig = config["wg_config"] as? String,
               let proxyConfigJSON = config["proxy_config"] as? String else {
             logMsg("ERROR: missing wg_config or proxy_config")
+            persistStartFailure(VPNError.invalidConfiguration)
             completionHandler(VPNError.invalidConfiguration)
             return
         }
@@ -552,6 +602,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         let (started, code) = TunnelBackend.start(csqtt: isCSQTT, proxyConfigJSON: proxyConfigJSON)
         guard let backend = started else {
             logMsg("ERROR: \(isCSQTT ? "csqttStart" : "wgStartVKBootstrap") returned \(code)")
+            // The third refusal with no backend behind it — same record, so the
+            // app can name this one as readily as the two guards above.
+            persistStartFailure(VPNError.backendFailed(code: code))
             completionHandler(VPNError.backendFailed(code: code))
             return
         }

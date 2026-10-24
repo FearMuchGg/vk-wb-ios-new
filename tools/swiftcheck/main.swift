@@ -4374,6 +4374,62 @@ do {
     } else {
         check(false, "🚨 VPNError must declare CustomNSError — without it every tunnel-start failure reaches the app as an empty code-0 error")
     }
+
+    // 🚨 AND THE CONFORMANCE ALONE DID NOT FIX IT. With CustomNSError in place
+    //    and the new extension verified in the shipped .appex by byte, the user's
+    //    next report (2026-10-24) was the SAME "(PacketTunnel VPNError error 0)"
+    //    — code 0, i.e. the value a plain enum bridges to. Whatever iOS hands the
+    //    app is not the value the extension built, so the REASON now travels
+    //    through the App Group instead, and the app prefers it.
+    //
+    //    Pinned as a PAIR: the key has to be the same string on both sides (a
+    //    typo on one side is a silent no-op that looks exactly like "the
+    //    extension had nothing to say"), the extension has to write it BEFORE
+    //    completing, and the app has to read it on both death paths.
+    let startFailureKey = "tunnel_start_failure"
+    check(provider.contains("\"\(startFailureKey)\""),
+          "the extension names the App Group key \(startFailureKey)")
+    check(tm.contains("\"\(startFailureKey)\""),
+          "🚨 the app reads the SAME App Group key — a key that differs by one character reports nothing at all, and reports it as an absence")
+    check(provider.contains("private func persistStartFailure(") && provider.contains("private static let startFailureKey"),
+          "🚨 the extension records the start's failure for the app (persistStartFailure)")
+    if let f = provider.range(of: "private func failStart(") {
+        let body = String(provider[f.upperBound...].prefix(1500))
+        if let a = body.range(of: "if stopped {"), let b = body.range(of: "completionHandler(") {
+            let window = String(body[a.lowerBound..<b.lowerBound])
+            check(window.contains("Self.clearStartFailure()") && window.contains("persistStartFailure(error)"),
+                  "🚨 failStart writes the reason BEFORE it completes — after the completion the app may already have read the slot, and a reason left behind by a user's stop would caption the next attempt")
+        } else {
+            check(false, "could not find the failure record in failStart")
+        }
+    }
+    if let start = provider.range(of: "logMsg(\"startTunnel called (build") {
+        let head = String(provider[start.upperBound...].prefix(2000))
+        check(inOrder(head, ["Self.clearStartFailure()", "guard let config = (protocolConfiguration as? NETunnelProviderProtocol)"])
+              && head.contains("persistStartFailure(VPNError.noConfiguration)")
+              && head.contains("persistStartFailure(VPNError.invalidConfiguration)"),
+              "🚨 every start CLEARS the record before its first branch records one, and the two early refusals — the ones with no backend to report through — record theirs too")
+    } else {
+        check(false, "could not find the start of startTunnel")
+    }
+    check(tm.contains("static func extensionStartFailure() -> String?"),
+          "🚨 the app has ONE reader for the extension's record — two copies is how the two paths drift apart")
+    check(tm.contains("Self.deathText(\"Туннель остановился\", stop)"),
+          "🚨 the observer's death path shows the extension's record alongside the framework's text")
+    check(tm.contains("Self.deathText(\"Туннель уже был остановлен\", stop)"),
+          "🚨 …and so does the cold-attach path, which is the one a user opens the app for")
+    check(tm.contains("Self.extensionStartFailure()"),
+          "🚨 …and the nil-answer branch of the fetch consults it too: a failed start can leave iOS having recorded NO reason at all, and that was the one case still silent")
+    check(provider.components(separatedBy: "persistStartFailure(").count - 1 == 5,
+          "🚨 every refusal the extension can answer on its own records the reason — the declaration, the three with no backend (no configuration, missing fields, the backend's own refusal) and the one in failStart")
+    // 🚨 AND THE REMAINING SILENCE IS NAMED. A build whose extension writes
+    //    nothing (installed over the old one — iOS keeps the old .appex running,
+    //    see AppEntitlements) must not answer with the same unreadable line: the
+    //    app recognises that shape and says what to do about it.
+    check(tm.contains("Причину расширение не записало"),
+          "🚨 the empty record on the enum's own code-0 error is reported as a STALE EXTENSION, not repeated verbatim")
+    check(tm.contains("ns.domain.hasPrefix(\"PacketTunnel\")"),
+          "…and it is recognised by the domain family, not by one exact string")
 }
 
 print("The proxy-config log line — secrets leave it STRUCTURALLY, never by a pattern over the text")

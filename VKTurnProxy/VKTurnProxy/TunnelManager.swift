@@ -2251,6 +2251,64 @@ class TunnelManager: ObservableObject {
         failureText(nil, error)
     }
 
+    /// The extension's own record of WHY its last start failed, written to the
+    /// App Group before its completion fires — and the reason the app prefers it
+    /// to anything iOS hands back.
+    ///
+    /// 🚨 OR THE ERROR OBJECT, THE APP GETS NOTHING USEFUL. `VPNError` was made
+    /// a `CustomNSError` with a distinct code per case (2026-10-24), and the
+    /// user's very next report was the SAME "(PacketTunnel VPNError error 0)" —
+    /// code 0, the value a plain enum bridges to. The boundary between the two
+    /// processes rebuilds the error, so its userInfo and code are not ours to
+    /// rely on. The shared container is.
+    ///
+    /// Returns nil when no start has failed since the last connect, which is the
+    /// ordinary case and must stay silent.
+    static func extensionStartFailure() -> String? {
+        guard let shared = UserDefaults(suiteName: "group.com.vkturnproxy.app"),
+              let dict = shared.dictionary(forKey: "tunnel_start_failure"),
+              let text = dict["text"] as? String, !text.isEmpty else { return nil }
+        let at = (dict["at"] as? Double).map { Date(timeIntervalSince1970: $0) }
+                  ?? Date(timeIntervalSince1970: 0)
+        // ⚖️ Only a RECENT reason describes the attempt the user just made. The
+        // extension clears the key as each start begins, so a leftover can only
+        // survive from a start that never reached its first line — i.e. iOS
+        // never launched the extension at all, and that is its own finding, not
+        // this text. An hour is far beyond any real bootstrap.
+        guard Date().timeIntervalSince(at) < 3600 else { return nil }
+        shared.removeObject(forKey: "tunnel_start_failure")
+        return "Причина от расширения: \(text)"
+    }
+
+    /// The text for a tunnel that DIED — the framework's own words plus, when
+    /// there are any, the extension's.
+    ///
+    /// 🚨 TWO SOURCES ON PURPOSE. What iOS hands back for a self-cancelled
+    /// tunnel has already been observed to lose everything the extension said
+    /// (the user's report of 2026-10-24: the same bare "error 0" after the code
+    /// and the message were both made to carry), so the app's own channel is
+    /// appended rather than substituted: if the framework's text is informative
+    /// after all, both are shown, and if it is empty the second line is the
+    /// whole answer.
+    private static func deathText(_ prefix: String, _ error: Error) -> String {
+        let base = failureText(prefix, error)
+        if let why = extensionStartFailure() {
+            SharedLogger.shared.log("[AppDebug] the extension's own record of the failed start was available — shown below the framework's text")
+            return base + "\n" + why
+        }
+        // 🚨 THE BARE CODE-0 FORM IS ITSELF A FINDING. Every branch of the
+        // CURRENT extension records its reason before completing, so the one
+        // combination that leaves this path silent — the enum's own domain at
+        // code 0 with nothing in the App Group — is an extension that predates
+        // the record. iOS does keep an old .appex running for an app that was
+        // reinstalled over it, which is the whole reason this app tells the user
+        // to delete it first (AppEntitlements). Say so rather than showing the
+        // same unreadable line a third time.
+        let ns = error as NSError
+        guard ns.domain.hasPrefix("PacketTunnel"), ns.code == 0 else { return base }
+        return base + "\n" + "Причину расширение не записало — похоже, iOS запустил старую копию расширения. Удалите приложение с устройства и установите сборку заново."
+    }
+
     /// `saveToPreferences()` + `loadFromPreferences()`, retried ONCE through a
     /// reload when iOS says the configuration we are holding is out of date.
     ///
@@ -2522,6 +2580,15 @@ class TunnelManager: ObservableObject {
                                     if self.disconnectGate.userCancelledTheStart(generation) {
                                         SharedLogger.shared.log("[AppDebug] the start was cancelled by the user's Disconnect — shown as a notice, not an error (iOS recorded no reason)")
                                         self.noticeMessage = DisconnectReasonGate.cancelledByUserText
+                                    } else if let why = Self.extensionStartFailure() {
+                                        // 🚨 A FAILED START CAN LAND HERE WITH NO
+                                        // SIMULTANEOUS REASON FROM iOS. The start's
+                                        // completion carried our error, and the
+                                        // framework still answered nil — so the only
+                                        // surviving account of it is the one the
+                                        // extension wrote down itself.
+                                        SharedLogger.shared.log("[AppDebug] iOS recorded no stop reason, but the extension recorded a failed start — shown from the App Group")
+                                        self.errorMessage = "Туннель остановился\n" + why
                                     }
                                     return
                                 }
@@ -2531,7 +2598,7 @@ class TunnelManager: ObservableObject {
                                     SharedLogger.shared.log("[AppDebug] the start was cancelled by the user's Disconnect — shown as a notice, not an error")
                                     self.noticeMessage = DisconnectReasonGate.cancelledByUserText
                                 } else {
-                                    self.errorMessage = Self.failureText("Туннель остановился", stop)
+                                    self.errorMessage = Self.deathText("Туннель остановился", stop)
                                 }
                             }
                         }
@@ -2582,7 +2649,7 @@ class TunnelManager: ObservableObject {
                       self.disconnectGate.mayPublish(fetchedUnder: generation,
                                                      messageNow: self.errorMessage)
                 else { return }
-                self.errorMessage = Self.failureText("Туннель уже был остановлен", stop)
+                self.errorMessage = Self.deathText("Туннель уже был остановлен", stop)
             }
         }
     }
