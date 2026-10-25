@@ -4184,6 +4184,12 @@ print("The provider's cross-queue state — the watchdog slots behind the lock, 
 //    NetworkExtension.
 do {
     let provider = codeWithoutComments("VKTurnProxy/PacketTunnel/PacketTunnelProvider.swift")
+    // 🚨 The App-Group start-failure pins at the end of this block are a PAIR:
+    //    the extension writes the record, the app reads it. The reader is in
+    //    TunnelManager, so its text has to be in scope here too — the step has
+    //    been running with these seven checks unable to COMPILE (and the CI
+    //    step is non-blocking), which is the same shape as no pin at all.
+    let tm = codeWithoutComments("VKTurnProxy/VKTurnProxy/TunnelManager.swift")
 
     // (a) The two slots exist, and are reached ONLY as swapWatchdog's key path —
     //     one install from the start, one clear from the stop; no bare cancel
