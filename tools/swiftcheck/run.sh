@@ -65,6 +65,9 @@ SOURCES=(
     # provider channel is refused — the second cross-process file, and the one
     # that decides whether leaving DIRECT reconnects the tunnel.
     "$S/DirectMirror.swift"
+    # The command queue that survives a refused provider channel — the third
+    # cross-process file, and the one that carries a captcha answer.
+    "$S/CommandMirror.swift"
     "$S/VPNConfigFailure.swift"
     "$S/DisconnectReason.swift"
     "$S/ConnectButtonAction.swift"

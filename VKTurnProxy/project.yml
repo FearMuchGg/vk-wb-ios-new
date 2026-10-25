@@ -182,6 +182,13 @@ targets:
       # unconfirmed return to the tunnel is repaired by RECONNECTING. The
       # WRITER is this process, the READER is the app.
       - path: VKTurnProxy/DirectMirror.swift
+      # CommandMirror.swift — the OTHER direction of the same App-Group channel:
+      # commands the app could not hand over because `sendProviderMessage` was
+      # refused (a captcha answer solved mid-session, the uplink pacer's pair,
+      # the memstats switch). The WRITER is the app, the DRAIN runs here on the
+      # mirror's tick — so this process must compile the file that defines the
+      # queue's payload shape.
+      - path: VKTurnProxy/CommandMirror.swift
     info:
       path: PacketTunnel/Info.plist
       properties:

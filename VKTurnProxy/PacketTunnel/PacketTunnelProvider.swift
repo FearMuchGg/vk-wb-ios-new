@@ -370,6 +370,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             // (the Go side treats a deleted handle as a no-op) — which the
             // mirror must not record as a genuine all-zero measurement.
             guard let live = self.backend, live == backend, !self.stopRequested else { return }
+            self.drainCommandMirror()
             // `{}` is what the Go side answers a handle it no longer knows
             // (wgGetStats: !ok → "{}"), and it decodes to nothing the app can
             // use — so it is not a measurement and is not written.
@@ -386,6 +387,73 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private func stopStatsMirror() {
         swapWatchdog(\._statsMirrorTimer, nil)
         StatsMirror.clear(from: AppGroup.containerURL)
+        // A command meant for the tunnel that just died must never be applied
+        // to the next one — a stale captcha answer especially.
+        CommandMirror.clear(from: AppGroup.containerURL)
+    }
+
+    /// Applies whatever the app parked in the App Group because the provider
+    /// channel refused it, and drops the queue. Runs on the mirror's tick, for
+    /// the same reason the counters are mirrored there: on a build re-signed by
+    /// a third party the channel does not answer at all, so the commands have to
+    /// be collected on THIS side's clock rather than on a message that never
+    /// arrives.
+    ///
+    /// 🚨 It goes through the same `applyControlCommand` the channel handler
+    /// uses — one parser, one set of validations, two deliveries. A second
+    /// implementation here would let a mirrored pace be accepted where the
+    /// message version fails closed.
+    private func drainCommandMirror() {
+        for command in CommandMirror.drain(from: AppGroup.containerURL) {
+            guard let reply = applyControlCommand(command) else {
+                logMsg("command mirror: 🚨 unknown command dropped (\(command.prefix(40)))")
+                continue
+            }
+            logMsg("command mirror: applied \(command.prefix(40)) → \(reply)")
+        }
+    }
+
+    /// The three commands that CHANGE something in a running tunnel and used to
+    /// be lost when the channel refused them: the captcha answer the user just
+    /// solved, the uplink pacer's pair, and the memstats diagnostics switch.
+    ///
+    /// Returns the reply the channel would have given ("ok", or "bad" for a
+    /// malformed pace), or nil when the message is not one of these — the caller
+    /// keeps its own branches for the rest.
+    private func applyControlCommand(_ msg: String) -> String? {
+        // 🚨 PARSE STRICTLY AND FAIL CLOSED. A malformed pace must leave the
+        // tunnel as it is rather than pace it at some fraction of the intended
+        // rate: a bucket at 1 KiB/s looks like a setting the user chose and
+        // throttles the uplink to nothing. Both deliveries — this channel and
+        // the App-Group queue — come through HERE, so neither can drift.
+        if msg.hasPrefix("set_uplink_pace:") {
+            let parts = msg.dropFirst("set_uplink_pace:".count).split(separator: ",")
+            guard parts.count == 2,
+                  let kib = Int(parts[0]), let burst = Int(parts[1]),
+                  kib >= 0, burst >= 0 else {
+                logMsg("control: 🚨 malformed uplink pace ignored")
+                return "bad"
+            }
+            logMsg("control: uplink pace = \(kib) KiB/s per allocation, burst \(burst) KiB")
+            wgSetUplinkPace(Int32(kib), Int32(burst))
+            return "ok"
+        }
+        if msg.hasPrefix("solve_captcha:") {
+            let answer = String(msg.dropFirst("solve_captcha:".count))
+            logMsg("control: captcha answer applied (\(answer.count) chars)")
+            backend?.solveCaptcha(answer)
+            return "ok"
+        }
+        if msg.hasPrefix("set_memstats_fast:") {
+            // Settings › Advanced › Diagnostics, mid-session: a reconnect would
+            // re-ramp 30 connections over ~107 s and measure the ramp instead of
+            // what was being measured. Process-global in Go, so no handle.
+            let on = msg.hasSuffix("1")
+            logMsg("control: memstats fast ticks = \(on)")
+            wgSetMemstatsFastTicks(on ? 1 : 0)
+            return "ok"
+        }
+        return nil
     }
 
     /// A csqtt stop reason as iOS carries it to the app: an NSError with the
@@ -891,6 +959,19 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
 
+        // 🚨 THE THREE CONTROL COMMANDS ARE PARSED IN ONE PLACE. Each also
+        // travels through the App-Group queue when this channel refuses it
+        // ([[CommandMirror]], drained by the mirror's tick), and a second copy
+        // of the parsing here would let the mirrored form accept what the
+        // message form fails closed on — the pacer's strict shape above all.
+        if msg.hasPrefix("solve_captcha:")
+            || msg.hasPrefix("set_memstats_fast:")
+            || msg.hasPrefix("set_uplink_pace:") {
+            let reply = applyControlCommand(msg) ?? "bad"
+            completionHandler?(reply.data(using: .utf8))
+            return
+        }
+
         if msg == "get_stats" {
             guard let backend = backend else {
                 completionHandler?(nil)
@@ -915,11 +996,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             // wgStartVKBootstrap completes.
             let text = OSLogReader.readOwnLogs(maxAge: 1800)
             completionHandler?(text.data(using: .utf8))
-        } else if msg.hasPrefix("solve_captcha:") {
-            let answer = String(msg.dropFirst("solve_captcha:".count))
-            logMsg("handleAppMessage: captcha answer received (\(answer.count) chars)")
-            backend?.solveCaptcha(answer)
-            completionHandler?("ok".data(using: .utf8))
         } else if msg == "refresh_captcha_url" {
             // Main app asks the extension to hit the VK API again and
             // return a fresh captcha redirect_uri. Used by the
@@ -932,17 +1008,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 logMsg("refreshCaptchaURL: got fresh URL (\(freshURL.prefix(80))...)")
             }
             completionHandler?(freshURL.data(using: .utf8))
-        } else if msg.hasPrefix("set_memstats_fast:") {
-            // Settings › Advanced › Diagnostics, applied to the RUNNING tunnel.
-            // The same value also arrives in proxyConfig at the next start; this
-            // path exists so turning it on mid-session does not cost a
-            // reconnect, which would re-ramp 30 connections over ~107 s and
-            // measure the ramp instead of whatever was being measured.
-            // Process-global in Go, so it needs no tunnelHandle.
-            let on = msg.hasSuffix("1")
-            logMsg("handleAppMessage: memstats fast ticks = \(on)")
-            wgSetMemstatsFastTicks(on ? 1 : 0)
-            completionHandler?("ok".data(using: .utf8))
         } else if msg.hasPrefix("set_direct:") {
             // 🚧 DIAGNOSTIC, issue #72 — NOT a feature yet. Re-applies the
             // tunnel's ROUTES on a live session: DIRECT drops the default
@@ -978,27 +1043,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 let busy = s.inFlight != nil ? 1 : 0
                 completionHandler?("direct=\(applied) want=\(want) busy=\(busy)".data(using: .utf8))
             }
-        } else if msg.hasPrefix("set_uplink_pace:") {
-            // The uplink pacer (Settings › Advanced), applied to the RUNNING
-            // tunnel for the same reason as the switch above: a reconnect would
-            // charge ~107 s of thirty-connection ramp for flipping a switch.
-            // The same pair rides proxyConfig for the next start.
-            //
-            // 🚨 PARSE STRICTLY AND FAIL CLOSED. A malformed message must leave
-            // the tunnel as it is rather than pace it at some fraction of the
-            // intended rate: a bucket at 1 KiB/s looks like a setting the user
-            // chose and throttles the uplink to nothing.
-            let parts = msg.dropFirst("set_uplink_pace:".count).split(separator: ",")
-            guard parts.count == 2,
-                  let kib = Int(parts[0]), let burst = Int(parts[1]),
-                  kib >= 0, burst >= 0 else {
-                logMsg("handleAppMessage: 🚨 malformed set_uplink_pace \(msg) — ignored")
-                completionHandler?("bad".data(using: .utf8))
-                return
-            }
-            logMsg("handleAppMessage: uplink pace = \(kib) KiB/s per allocation, burst \(burst) KiB")
-            wgSetUplinkPace(Int32(kib), Int32(burst))
-            completionHandler?("ok".data(using: .utf8))
         } else if msg.hasPrefix("debug_log:") {
             let debugMsg = String(msg.dropFirst("debug_log:".count))
             logMsg("[AppDebug] \(debugMsg)")

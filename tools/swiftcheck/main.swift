@@ -5091,6 +5091,130 @@ do {
           "the PacketTunnel target compiles DirectMirror.swift — the writer lives in the extension")
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+print("CommandMirror: a REFUSED channel still delivers the three control commands")
+
+// 🚨 THE SAME REFUSED CHANNEL, THE OTHER DIRECTION. The two mirrors above carry
+//     answers FROM the extension. The three commands below carry CHANGES TO it,
+//     and losing them is not cosmetic: a captcha the user solved mid-session
+//     never reached the proxy, so a build with a refused channel sat in VK's
+//     limit until the tunnel was reconnected.
+//
+//     ⚖️ RUN, NOT SCANNED — the queue's shape is the whole contract between two
+//     processes that cannot be started here.
+do {
+    func tempDir(_ tag: String) -> URL {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("swiftcheck-commandmirror-\(tag)-\(ProcessInfo.processInfo.processIdentifier)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+    // Round trip, IN ORDER: a queue that reorders two pace changes leaves the
+    // tunnel on the older rate.
+    do {
+        let dir = tempDir("order")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        CommandMirror.clear(from: dir)
+        CommandMirror.enqueue("set_uplink_pace:247,64", into: dir)
+        CommandMirror.enqueue("solve_captcha:abc123", into: dir)
+        check(CommandMirror.drain(from: dir) == ["set_uplink_pace:247,64", "solve_captcha:abc123"],
+              "commands come back in the order they were written")
+        check(CommandMirror.drain(from: dir).isEmpty,
+              "🚨 drain() CONSUMES the queue — a command applied twice is a second captcha answer the proxy never asked for")
+    }
+    // A refused channel re-sends the same pair on a timer; the queue must not
+    // fill with copies of one unchanged value.
+    do {
+        let dir = tempDir("dup")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        CommandMirror.clear(from: dir)
+        CommandMirror.enqueue("set_uplink_pace:260,64", into: dir)
+        CommandMirror.enqueue("set_uplink_pace:260,64", into: dir)
+        check(CommandMirror.drain(from: dir) == ["set_uplink_pace:260,64"],
+              "🚨 the pacer's retry does not stack duplicate copies of one unchanged pair")
+    }
+    // Bounded, because the writer does not get to assume a reader.
+    do {
+        let dir = tempDir("bound")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        CommandMirror.clear(from: dir)
+        for i in 0..<(CommandMirror.maxCommands + 4) {
+            CommandMirror.enqueue("set_memstats_fast:\(i % 2)", into: dir)
+        }
+        let drained = CommandMirror.drain(from: dir)
+        let written = CommandMirror.maxCommands + 4
+        check(drained.count == CommandMirror.maxCommands,
+              "the queue is bounded at \(CommandMirror.maxCommands) entries — a wedged extension must not turn the user's toggling into an unbounded file")
+        check(drained.last == "set_memstats_fast:\((written - 1) % 2)",
+              "…and it is the NEWEST commands that survive: the oldest are dropped, so the last intent is the one applied")
+    }
+    // 🚨 THE AGE RULE IS THE POINT FOR A CAPTCHA ANSWER. Applying a solved VK
+    //    captcha twenty minutes after the user solved it feeds the proxy an
+    //    expired answer at best.
+    do {
+        let dir = tempDir("age")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        CommandMirror.clear(from: dir)
+        CommandMirror.enqueue("solve_captcha:zzz", into: dir, now: t0)
+        check(CommandMirror.drain(from: dir, now: t0.addingTimeInterval(CommandMirror.maxAge - 1))
+              == ["solve_captcha:zzz"],
+              "a queue younger than the limit is still applied")
+        // Re-write with the OLD stamp (drain consumed it) to test the boundary.
+        CommandMirror.enqueue("solve_captcha:zzz", into: dir, now: t0)
+        check(CommandMirror.drain(from: dir, now: t0.addingTimeInterval(CommandMirror.maxAge + 1)).isEmpty,
+              "🚨 a queue older than the limit is DROPPED, not applied — a captcha answer has an expiry of its own")
+        CommandMirror.enqueue("solve_captcha:zzz", into: dir, now: t0)
+        check(CommandMirror.drain(from: dir, now: t0.addingTimeInterval(-30)).isEmpty,
+              "🚨 a stamp in the FUTURE is a clock change, not an infinitely fresh queue")
+        // …and a build with no usable App Group is silent, not a crash.
+        CommandMirror.enqueue("solve_captcha:zzz", into: nil)
+        CommandMirror.clear(from: nil)
+        check(CommandMirror.drain(from: nil).isEmpty,
+              "no App Group means no queue, and neither half traps")
+    }
+    // 🚨 ON DISK, NOT IN A SUITE, and atomically: the writer is one process and
+    //    the reader is the other, milliseconds later.
+    let mirrorSource = codeWithoutComments("VKTurnProxy/VKTurnProxy/CommandMirror.swift")
+    check(!mirrorSource.contains("UserDefaults"),
+          "🚨 the queue is a FILE in the shared container — a suite goes through cfprefsd, whose flush the writer outruns")
+    check(mirrorSource.contains("options: .atomic"),
+          "🚨 and the write is atomic: a torn read is indistinguishable from an empty queue, and would drop real commands")
+
+    // 🚨 AND THE WRITER FALLS BACK ON EVERY FAILURE SHAPE, not just on `catch`:
+    //    a completion that answers nil or "bad" is also a delivery that did not
+    //    happen, and that is the shape the entitlement refusal takes when the
+    //    call is accepted and simply never answered.
+    let tm = codeWithoutComments("VKTurnProxy/VKTurnProxy/TunnelManager.swift")
+    check(tm.components(separatedBy: "CommandMirror.enqueue(").count - 1 == 8,
+          "🚨 every refused delivery parks its command: per command, a no-session branch, a non-\"ok\" reply and a throw")
+    check(tm.components(separatedBy: "CommandMirror.enqueue(command, into: AppGroup.containerURL)").count - 1 == 8,
+          "…all through the same resolver as the rest of the App Group — a literal container would strand the queue on exactly the build that needs it")
+
+    // 🚨 ONE RECEIVER. Both deliveries — the channel and the drained queue — go
+    //    through the same parser, so the mirrored form cannot accept a pace the
+    //    message form refuses.
+    let pt = codeWithoutComments("VKTurnProxy/PacketTunnel/PacketTunnelProvider.swift")
+    check(pt.contains("private func applyControlCommand(_ msg: String) -> String?"),
+          "the three control commands are parsed in ONE function")
+    check(pt.components(separatedBy: "applyControlCommand(").count - 1 == 3,
+          "…reached from the channel handler, from the App-Group drain, and declared once")
+    check(pt.contains("for command in CommandMirror.drain(from: AppGroup.containerURL)"),
+          "the extension drains the queue through the same resolver")
+    // 🚨 And the drain runs on the mirror's tick — the channel is exactly what
+    //    cannot be relied on to wake this process.
+    check(pt.contains("self.drainCommandMirror()"),
+          "🚨 the queue is drained on the counter mirror's timer, not on a message that never arrives")
+    check(pt.contains("CommandMirror.clear(from: AppGroup.containerURL)"),
+          "a command meant for the tunnel that just died is dropped with the session")
+
+    // 🚨 AND THE EXTENSION MUST COMPILE IT. It lists its sources one by one,
+    //    and the DRAIN side lives there.
+    let project = try? String(contentsOfFile: "VKTurnProxy/project.yml", encoding: .utf8)
+    check(project?.contains("- path: VKTurnProxy/CommandMirror.swift") == true,
+          "the PacketTunnel target compiles CommandMirror.swift — the drain runs in the extension")
+}
+
 print("")
 if failures == 0 {
     print("swiftcheck: all checks passed")

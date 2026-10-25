@@ -1429,9 +1429,23 @@ class TunnelManager: ObservableObject {
     /// the next start, so nothing is lost.
     func applyMemstatsFastTicks() {
         let on = UserDefaults.standard.bool(forKey: "memstatsFastTicks")
+        // 🚨 Same fallback as the captcha answer: a refused channel used to
+        // swallow this in silence, and the switch then did nothing until the
+        // next connect — the exact reconnect this path exists to avoid.
+        let command = "set_memstats_fast:\(on ? 1 : 0)"
         guard let session = manager?.connection as? NETunnelProviderSession,
-              let msg = "set_memstats_fast:\(on ? 1 : 0)".data(using: .utf8) else { return }
-        try? session.sendProviderMessage(msg) { _ in }
+              let msg = command.data(using: .utf8) else {
+            CommandMirror.enqueue(command, into: AppGroup.containerURL)
+            return
+        }
+        do {
+            try session.sendProviderMessage(msg) { reply in
+                let ok = reply.flatMap { String(data: $0, encoding: .utf8) } == "ok"
+                if !ok { CommandMirror.enqueue(command, into: AppGroup.containerURL) }
+            }
+        } catch {
+            CommandMirror.enqueue(command, into: AppGroup.containerURL)
+        }
     }
 
     /// Push the uplink pacer's setting to a RUNNING extension — same reasoning as
@@ -1872,9 +1886,13 @@ class TunnelManager: ObservableObject {
 
     private func sendUplinkPace() {
         let kib = UplinkPace.stored(in: .standard)
+        // 🚨 The same pair rides both channels: the message, and the App-Group
+        // queue the extension drains on its own clock. One literal, one shape —
+        // swiftcheck counts the fields on both ends.
+        let command = "set_uplink_pace:\(kib),\(UplinkPace.burstKiB)"
         guard let session = manager?.connection as? NETunnelProviderSession,
               session.status == .connected,
-              let data = "set_uplink_pace:\(kib),\(UplinkPace.burstKiB)".data(using: .utf8)
+              let data = command.data(using: .utf8)
         else {
             SharedLogger.shared.log("[App] uplink-pace: \(kib) KiB/s not delivered — the tunnel "
                 + "is not connected; it stays outstanding and is re-sent on .connected")
@@ -1887,6 +1905,13 @@ class TunnelManager: ObservableObject {
         do {
             try session.sendProviderMessage(data) { [weak self] reply in
                 let ok = reply.flatMap { String(data: $0, encoding: .utf8) } == "ok"
+                // 🚨 A REFUSED CHANNEL IS WHAT THE MIRROR IS FOR. The message
+                // threw or answered something other than "ok" — on a re-signed
+                // build the first is the norm — so the same pair is parked for
+                // the extension to drain. The revision still stays outstanding:
+                // only the extension's own acknowledgement counts, and a mirror
+                // write is not one.
+                if !ok { CommandMirror.enqueue(command, into: AppGroup.containerURL) }
                 Task { @MainActor in
                     guard let self = self else { return }
                     self.paceSync.acknowledge(revision: rev, ok: ok)
@@ -1896,8 +1921,13 @@ class TunnelManager: ObservableObject {
                 }
             }
         } catch {
+            // 🚨 The thrown case is the ENTITLEMENT refusal, and it used to end
+            // here with a log line: the switch showed one rate for the rest of
+            // the session while the tunnel ran another.
+            CommandMirror.enqueue(command, into: AppGroup.containerURL)
             SharedLogger.shared.log("[App] uplink-pace: send failed for rev \(rev) "
-                + "(\(error.localizedDescription)) — will retry while the tunnel is up")
+                + "(\(error.localizedDescription)) — parked in the App Group for the extension, "
+                + "and still retried while the tunnel is up")
         }
         scheduleUplinkPaceRetry()
     }
@@ -2113,10 +2143,28 @@ class TunnelManager: ObservableObject {
             return
         }
         // Existing mid-session path: forward to extension via IPC.
-        guard let session = manager?.connection as? NETunnelProviderSession else { return }
-        guard let msg = "solve_captcha:\(answer)".data(using: .utf8) else { return }
+        //
+        // 🚨 AND IF THE CHANNEL IS GONE, PARK IT IN THE APP GROUP. On a build
+        // re-signed by Sideloadly / eSign / Feather iOS refuses
+        // `sendProviderMessage` outright, and the answer the user just solved
+        // was silently dropped here — the proxy then sits in VK's limit until
+        // the tunnel is reconnected, which reads as "the captcha did nothing".
+        // The extension drains [[CommandMirror]] on its own clock, so the same
+        // answer arrives one tick later on the one channel such a build still
+        // has.
+        let command = "solve_captcha:\(answer)"
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              let msg = command.data(using: .utf8) else {
+            CommandMirror.enqueue(command, into: AppGroup.containerURL)
+            return
+        }
         do {
-            try session.sendProviderMessage(msg) { _ in
+            try session.sendProviderMessage(msg) { reply in
+                // 🚨 A REFUSAL IS NOT AN ANSWER. "ok" means the proxy was handed
+                // the answer; anything else (nil reply, "bad") means it was not,
+                // and the mirror is the only way left to deliver it.
+                let ok = reply.flatMap { String(data: $0, encoding: .utf8) } == "ok"
+                if !ok { CommandMirror.enqueue(command, into: AppGroup.containerURL) }
                 // Don't clear captchaPending here — let the stats polling
                 // detect the transition (captcha_image_url becomes empty
                 // + activeConns > 0) and clear the UI state. In full-tunnel
@@ -2124,7 +2172,9 @@ class TunnelManager: ObservableObject {
                 // settings were already applied during bootstrap.
             }
         } catch {
-            // Extension might not be running
+            // The extension is not running, or the app is not entitled to talk
+            // to it — the case this fallback exists for.
+            CommandMirror.enqueue(command, into: AppGroup.containerURL)
         }
     }
 
