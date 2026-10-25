@@ -157,7 +157,16 @@ enum VKProfileCache {
     /// the auto-solver back to generated browser_fp.
     static func delete() throws {
         guard let url = fileURL else {
-            throw BackupError.noContainer
+            // Same rule as BackupManager.resetTurnCache: no container means
+            // neither process can name vk_profile.json, so there is nothing to
+            // delete — the post-condition ("no vk_profile.json exists") already
+            // holds. Throwing here made the Settings action report a failure
+            // for a file that could not exist.
+            SharedLogger.logDiagnostic(
+                "VKProfileCache.delete: no App Group container — nothing to delete",
+                category: "AppGroup"
+            )
+            return
         }
         do {
             try FileManager.default.removeItem(at: url)

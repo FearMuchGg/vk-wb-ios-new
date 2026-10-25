@@ -2960,6 +2960,26 @@ do {
               "🚨 BackupManager.resetTurnCache goes through TurnCacheFiles — it deletes no single file of its own")
         check(resetBody.contains("if !result.failed.isEmpty {") && resetBody.contains("throw BackupError.writeFailed("),
               "…and a file that survived is an error the caller sees, not a log line")
+        // 🚨 A MISSING CONTAINER IS NOT A FAILED RESET. The extension names its
+        // own cache through the same App Group (`bridge.go`: credCachePath from
+        // logDir(), empty when the log path is empty), and `CredCache.cacheURL`
+        // is nil for the app. So on a build without the entitlement nothing was
+        // written and nothing can be read — there is nothing to delete. It used
+        // to throw, `AuthModeCacheGuard` turned that into a BLOCKED connect
+        // ("Не удалось удалить TURN-креды… Контейнер App Group недоступен"), and
+        // the alert's own cure (Settings → Сбросить кеш TURN) threw the same
+        // error: a re-signed build could never connect at all.
+        check(!resetBody.contains("throw BackupError.noContainer")
+              && resetBody.contains("SharedLogger.logDiagnostic("),
+              "🚨 no App Group container = nothing to delete, said through os_log — NOT a thrown reset that blocks every connect of a re-signed build")
+        // The same rule one file over: the profile delete had the same throw,
+        // so Settings → Сбросить профиль браузера failed for a file that cannot
+        // exist on such a build either.
+        let profileDeleteBody = body(codeWithoutComments("VKTurnProxy/VKTurnProxy/VKProfileCache.swift"),
+                                     "static func delete() throws {")
+        check(!profileDeleteBody.contains("throw BackupError.noContainer")
+              && profileDeleteBody.contains("SharedLogger.logDiagnostic("),
+              "🚨 deleting vk_profile.json without a container is the same 'nothing to delete', not a failure")
         let filesSrc = codeWithoutComments("VKTurnProxy/VKTurnProxy/TurnCacheFiles.swift")
         let coreBody = body(filesSrc, "static func reset(in directory: URL, fileManager: FileManager = .default) -> ResetResult {")
         check(coreBody.contains("if isNoSuchFile(error) {") && !coreBody.contains("fileExists("),

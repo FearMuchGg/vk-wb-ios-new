@@ -24,6 +24,12 @@
 // and csqtt's creds-pool-csqtt.json). The pools get rebuilt on next connect
 // via the normal VK API + PoW path. No UserDefaults changes. The backup
 // itself still carries the native pool's file alone.
+//
+// A MISSING App Group container is "nothing to delete", not a failure
+// (`resetTurnCache`): the extension names its own cache through the same
+// container, so a build without the entitlement has no cache on either side.
+// It used to throw, and the auth-mode guard turned that into "Подключение не
+// выполняется" on every connect of a re-signed build.
 
 import Foundation
 
@@ -486,9 +492,33 @@ enum BackupManager {
     /// scratch on the next connect via the normal VK API path. Idempotent — a
     /// file that is already gone is success; a file that could not be deleted
     /// throws, after the others were still attempted.
+    ///
+    /// 🚨 An ABSENT App Group container is the third kind of "nothing to
+    /// delete", not an error — see the note inside. Only a file that is there
+    /// and resists removal is a failure.
     static func resetTurnCache() throws {
         guard let dir = credsPoolURL?.deletingLastPathComponent() else {
-            throw BackupError.noContainer
+            // 🚨 NO CONTAINER IS NOT A FAILED RESET — there is nothing to delete.
+            //
+            // The extension derives its cache path from the SAME App Group
+            // (`bridge.go`: `filepath.Join(logDir(), "creds-pool.json")`, with
+            // logDir() empty when the log file path is empty), and the app's
+            // `CredCache.cacheURL` is nil here too. So without the container
+            // neither process can name a cache file: none was ever written and
+            // none can be read. Throwing made `AuthModeCacheGuard` BLOCK every
+            // connect ("Не удалось удалить TURN-креды… Причина: Контейнер App
+            // Group недоступен") on exactly the builds that lack the
+            // entitlement — re-signed ones — and the suggested cure (Settings →
+            // Сбросить кеш TURN) threw the same error, so the app could never
+            // connect at all.
+            //
+            // The os_log channel, not the file: without a container the file
+            // logger's every line is a silent no-op (SharedLogger's own note).
+            SharedLogger.logDiagnostic(
+                "Reset TURN Cache: no App Group container — the extension cannot name a cache file either, so none exists to delete",
+                category: "Backup"
+            )
+            return
         }
         let result = TurnCacheFiles.reset(in: dir)
         for name in result.deleted {
