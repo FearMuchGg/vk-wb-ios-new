@@ -37,7 +37,9 @@
 4. `xcodebuild` с `CODE_SIGNING_ALLOWED=NO` — без подписи, без Apple Developer-аккаунта;
 5. упаковывает `Payload/VKTurnProxy.app` в **`VKTurnProxy-unsigned.ipa`** и выкладывает как артефакт `VKTurnProxy-unsigned-ipa` (Retention 30 дней).
 
-Дальше скачайте артефакт из вкладки **Actions → ios-build → Artifacts** и подпишите его своим сертификатом — Sideloadly, eSign, `codesign` и т.п. При подписи обязательно укажите App Group `group.com.vkturnproxy.app` (Sideloadly умеет сам), иначе статистика/кэш кредов/логи работать не будут, хотя туннель поднимется.
+Дальше скачайте артефакт из вкладки **Actions → ios-build → Artifacts** и подпишите его своим сертификатом — Sideloadly, eSign, Feather, `codesign` и т.п.
+
+**App Group указывать не нужно.** `group.com.vkturnproxy.app` принадлежит официальной команде, и выдавшая вам сертификат команда выдать его не может — поэтому приложение больше не просит его вслепую, а читает свою подпись и берёт ту группу, которая реально выдана (`VKTurnProxy/VKTurnProxy/AppGroup.swift`). Это работает и для официальной сборки (у неё есть наша группа), и для переподписанной (у неё есть группы подписанта). Раньше переподписанная сборка теряла логи, кэш кредов и профиль капчи — теперь не теряет.
 
 ## Режим WB (Wildberries Chat)
 

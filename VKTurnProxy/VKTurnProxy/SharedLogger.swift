@@ -28,9 +28,9 @@ class SharedLogger {
         dateFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")
 
-        if let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.vkturnproxy.app"
-        ) {
+        // WHICH group, not WHETHER it is ours — a re-signed build is granted
+        // groups of its own signer and used to lose the log entirely. → AppGroup.
+        if let container = AppGroup.containerURL {
             fileURL = container.appendingPathComponent("vpn.log")
         } else {
             fileURL = nil
@@ -46,8 +46,11 @@ class SharedLogger {
     /// Emit the App-Group diagnosis to this process's os_log subsystem.
     private static func logAppGroupFailure() {
         let who = Bundle.main.bundlePath.hasSuffix(".appex") ? "extension" : "main app"
+        // Name the group we ASKED for, not the canonical one: on a re-signed
+        // build those differ, and a diagnosis that names a group the build was
+        // never going to get sends the reader to the wrong conclusion.
         logDiagnostic("App Group unavailable to \(who). "
-                    + AppEntitlements.appGroupDiagnosis(required: "group.com.vkturnproxy.app"),
+                    + AppEntitlements.appGroupDiagnosis(required: AppGroup.current ?? AppGroup.canonical),
                       category: "AppGroup")
     }
 

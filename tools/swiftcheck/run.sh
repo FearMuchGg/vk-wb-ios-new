@@ -54,6 +54,9 @@ SOURCES=(
     "$S/SpeedTestResultView.swift"
     "$S/SharedLogger.swift"
     "$S/AppEntitlements.swift"
+    # Which App Group this build may use. Compiled because SharedLogger and
+    # CredCache — both compiled here — ask it for the shared container.
+    "$S/AppGroup.swift"
     "$S/VPNConfigFailure.swift"
     "$S/DisconnectReason.swift"
     "$S/ConnectButtonAction.swift"

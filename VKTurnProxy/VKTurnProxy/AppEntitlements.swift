@@ -24,8 +24,10 @@
 // With it, it can say WHO signed the build and WHICH groups it does have —
 // which turns an unactionable bug report into a self-diagnosing one.
 //
-// This is DIAGNOSTIC ONLY. Nothing here changes which container we use; we
-// still ask for `group.com.vkturnproxy.app` and degrade when it is absent.
+// This is still DIAGNOSTIC ONLY. The decision about which container we use is
+// `AppGroup`'s: it reads the same signature and picks a group the build really
+// has. This file only answers "what was I signed with", which is what the app
+// shows when even that is impossible.
 //
 // Implementation notes
 // --------------------

@@ -2492,7 +2492,7 @@ struct LogsView: View {
                 // really has. See AppEntitlements.swift for why this is the
                 // common case (GitHub #7, #8, #59).
                 reason = "Контейнер App Group недоступен основному приложению.\n"
-                       + AppEntitlements.appGroupDiagnosis(required: "group.com.vkturnproxy.app")
+                       + AppEntitlements.appGroupDiagnosis(required: AppGroup.current ?? AppGroup.canonical)
             } else if !status.currentExists && !status.archivedExists {
                 reason = "Файла лога ещё нет: \(status.containerPath)/vpn.log (свежая установка или контейнер сброшен)"
             } else if status.currentBytes == 0 && status.archivedBytes <= 0 {

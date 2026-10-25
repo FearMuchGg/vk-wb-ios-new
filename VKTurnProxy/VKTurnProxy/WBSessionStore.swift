@@ -24,24 +24,10 @@ import Security
 /// on/off is a separate UserDefaults flag ("WBAuth"); disabling it does NOT
 /// delete the session — only `delete()` (the Settings button / sign-out) does.
 enum WBSessionStore {
-    /// Shared keychain access group — see VKCookieStore.accessGroup for the
-    /// full rationale (re-signed IPAs lose the entitlement → process default).
-    private static let canonicalAccessGroup = "CDMQ33VFQC.com.vkturnproxy.shared"
-
-    /// The group to scope the item to, or **nil to use this process's default
-    /// group** — resolved once, from the entitlements the build was actually
-    /// signed with (see VKCookieStore.accessGroup).
-    private static let accessGroup: String? = {
-        let e = AppEntitlements.current
-        if e.error != nil { return canonicalAccessGroup }
-        if e.keychainAccessGroups.contains(canonicalAccessGroup) { return canonicalAccessGroup }
-        SharedLogger.logDiagnostic(
-            "keychain group \(canonicalAccessGroup) is not entitled to this build "
-          + "(entitled: \(e.keychainAccessGroups.joined(separator: ", "))) — "
-          + "storing the WB session in the process default group instead.",
-            category: "Keychain")
-        return nil
-    }()
+    /// The group to scope the item to — see `AppGroup.sharedKeychainGroup` for
+    /// the full rationale (re-signed IPAs lose the entitlement, and the process
+    /// default is NOT the same group in the app and the extension).
+    private static let accessGroup: String? = AppGroup.sharedKeychainGroup
 
     private static let service = "com.vkturnproxy.wbauth"
     private static let account = "session"

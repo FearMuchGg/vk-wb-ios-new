@@ -32,18 +32,13 @@ struct VKProfileEntry: Codable {
 }
 
 enum VKProfileCache {
-    private static let appGroupID = "group.com.vkturnproxy.app"
     private static let filename = "vk_profile.json"
 
     /// File URL inside the shared App Group container. Returns nil if
     /// the App Group entitlement isn't granted (shouldn't happen in
     /// production builds; defensive against misconfigured dev profiles).
     private static var fileURL: URL? {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroupID
-        ) else {
-            return nil
-        }
+        guard let container = AppGroup.containerURL else { return nil }
         return container.appendingPathComponent(filename)
     }
 

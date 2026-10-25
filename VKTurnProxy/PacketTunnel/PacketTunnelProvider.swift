@@ -195,12 +195,17 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     // machinery still carries TURN IP, so current builds behave the same
     // whether serverAddress matches or not. After Step 4, excludedRoutes
     // is ignored and serverAddress becomes the only mechanism.
-    private static let sharedDefaultsSuiteName = "group.com.vkturnproxy.app"
+    // 🚨 NOT the literal group id: a re-signed build is granted groups of its
+    // own signer, and asking for ours answers an EMPTY defaults store rather
+    // than nil — so the extension would report "no saved TURN IP" and the app
+    // would forget serverAddress between connects. `AppGroup` resolves the
+    // group this build actually has from its own signature; both processes run
+    // the same resolver, which is what keeps them in the same container.
     private static let turnServerIPKey = "lastTurnServerIP"
 
     private func persistTurnServerIP(_ ip: String) {
         guard !ip.isEmpty else { return }
-        guard let shared = UserDefaults(suiteName: Self.sharedDefaultsSuiteName) else {
+        guard let shared = AppGroup.defaults() else {
             logMsg("persistTurnServerIP: UserDefaults(suiteName:) returned nil — AppGroup misconfigured?")
             return
         }
@@ -218,7 +223,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let wbAuthErrorKey = "wbauth_error"
 
     private func persistAuthError(_ msg: String, key: String) {
-        guard let shared = UserDefaults(suiteName: Self.sharedDefaultsSuiteName) else { return }
+        guard let shared = AppGroup.defaults() else { return }
         shared.set(msg, forKey: key)
     }
 
@@ -240,7 +245,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let startFailureKey = "tunnel_start_failure"
 
     private func persistStartFailure(_ error: Error) {
-        guard let shared = UserDefaults(suiteName: Self.sharedDefaultsSuiteName) else { return }
+        guard let shared = AppGroup.defaults() else { return }
         let ns = error as NSError
         shared.set([
             "at": Date().timeIntervalSince1970,
@@ -255,7 +260,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// ever describe the start that is failing right now — the app must never
     /// caption a fresh attempt with the previous one's cause.
     static func clearStartFailure() {
-        UserDefaults(suiteName: sharedDefaultsSuiteName)?.removeObject(forKey: startFailureKey)
+        AppGroup.defaults()?.removeObject(forKey: startFailureKey)
     }
 
     // Starts the background session-rejection watchdog (cookie and WB modes).

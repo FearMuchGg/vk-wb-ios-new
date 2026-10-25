@@ -575,7 +575,7 @@ class TunnelManager: ObservableObject {
                 // audio call to the second WB account. Try the on-disk cache
                 // FIRST: every initiateCall rings a real account, so a
                 // still-live cred must not be wasted on a needless probe.
-                UserDefaults(suiteName: "group.com.vkturnproxy.app")?.removeObject(forKey: "wbauth_error")
+                AppGroup.defaults()?.removeObject(forKey: "wbauth_error")
 
                 if let cached = CredCache.loadValidCred(useWBAuth: true, useCookieAuth: false) {
                     seededTURN = cached
@@ -654,7 +654,7 @@ class TunnelManager: ObservableObject {
                 // login WebView if missing/expired), push it into the main-app
                 // Go runtime, then do ONE cookie-probe to validate it + seed the
                 // first TURN cred. NO anonymous fallback (matches the Go side).
-                UserDefaults(suiteName: "group.com.vkturnproxy.app")?.removeObject(forKey: "vkauth_error")
+                AppGroup.defaults()?.removeObject(forKey: "vkauth_error")
 
                 if !VKCookieStore.isValid() {
                     SharedLogger.shared.log("[AppDebug] VKAuth: no valid cookie — presenting login WebView")
@@ -1201,7 +1201,7 @@ class TunnelManager: ObservableObject {
             //      pre-bootstrap somehow didn't run (defensive; normally we
             //      always have seeded.address here).
             //   3. The VPS peerAddress as last-resort fallback.
-            let shared = UserDefaults(suiteName: "group.com.vkturnproxy.app")
+            let shared = AppGroup.defaults()
             let savedTurnIP = shared?.string(forKey: "lastTurnServerIP") ?? ""
             // Parse host from seeded.address ("host:port" format).
             let seededHost: String = {
@@ -2265,7 +2265,7 @@ class TunnelManager: ObservableObject {
     /// Returns nil when no start has failed since the last connect, which is the
     /// ordinary case and must stay silent.
     static func extensionStartFailure() -> String? {
-        guard let shared = UserDefaults(suiteName: "group.com.vkturnproxy.app"),
+        guard let shared = AppGroup.defaults(),
               let dict = shared.dictionary(forKey: "tunnel_start_failure"),
               let text = dict["text"] as? String, !text.isEmpty else { return nil }
         let at = (dict["at"] as? Double).map { Date(timeIntervalSince1970: $0) }
@@ -2526,14 +2526,14 @@ class TunnelManager: ObservableObject {
                     // If the extension self-stopped due to a rejected VKAuth
                     // cookie, it wrote the reason to the App Group before
                     // cancelling — surface it (and clear it so it shows once).
-                    if let shared = UserDefaults(suiteName: "group.com.vkturnproxy.app"),
+                    if let shared = AppGroup.defaults(),
                        let ae = shared.string(forKey: "vkauth_error"), !ae.isEmpty {
                         self.errorMessage = "Сессия VK отклонена или истекла. Войдите заново в Настройках."
                         shared.removeObject(forKey: "vkauth_error")
                     }
                     // WBAuth's watchdog writes its own key — same shape, its
                     // own message (the WB session, not a VK cookie).
-                    if let shared = UserDefaults(suiteName: "group.com.vkturnproxy.app"),
+                    if let shared = AppGroup.defaults(),
                        let wae = shared.string(forKey: "wbauth_error"), !wae.isEmpty {
                         self.errorMessage = "WB-сессия отклонена или истекла. Войдите заново в Настройках."
                         shared.removeObject(forKey: "wbauth_error")
@@ -3126,7 +3126,7 @@ class TunnelManager: ObservableObject {
     /// Still NOT included in connection links: device identity, not deployment
     /// config, so two devices never collide on the server's WG-peer pool.
     private func wrapADeviceID() -> String {
-        let suite = UserDefaults(suiteName: "group.com.vkturnproxy.app")
+        let suite = AppGroup.defaults()
         if let existing = suite?.string(forKey: "wrapADeviceID"), !existing.isEmpty {
             return existing
         }
@@ -3143,7 +3143,7 @@ class TunnelManager: ObservableObject {
     /// connect would work exactly once and then be DENIED:device_mismatch
     /// (user-caught 2026-09-06); this is WRAP-A's wrapADeviceID() for csqtt.
     private func csqttFallbackDeviceID() -> String {
-        let suite = UserDefaults(suiteName: "group.com.vkturnproxy.app")
+        let suite = AppGroup.defaults()
         if let existing = suite?.string(forKey: "csqttDeviceID"), !existing.isEmpty {
             return existing
         }

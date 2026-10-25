@@ -91,6 +91,24 @@ func codeWithoutComments(_ path: String) -> String {
         .joined(separator: "\n")
 }
 
+/// Every `.swift` file under `root`, as repo-relative paths in a STABLE order.
+///
+/// 🚨 Sorted, because a failure message and a scan must not depend on the order
+/// the filesystem happens to return; and recursive, because the point of the
+/// checks that use it is to cover a file nobody remembered to add to a list.
+///
+/// The walk itself is checked by its callers (a count, not just "no offenders"):
+/// an enumerator that answers nothing makes every scan over it vacuously green,
+/// which is the failure this project has already paid for once.
+func swiftFiles(under root: String) -> [String] {
+    guard let walk = FileManager.default.enumerator(atPath: root) else { return [] }
+    var out: [String] = []
+    for case let rel as String in walk where rel.hasSuffix(".swift") {
+        out.append(root + "/" + rel)
+    }
+    return out.sorted()
+}
+
 /// Do these snippets appear in this order? 🚨 Only meaningful beside a COUNT:
 /// a forward scan is satisfied by a duplicate between two markers.
 /// Defined ONCE — it had been copied into three `do` blocks, which is the
@@ -4741,6 +4759,113 @@ do {
     // file restores a different mode.
     check(bm.contains("let callee = s.modes?.wbCallee ?? s.wbCallee"),
           "the WB callee prefers the group over the flat field, and is written whenever the file carries one")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+print("AppGroup: WHICH group this build gets — the choice is one function, so it can be RUN")
+
+// 🚨 THE DECISION IS THE WHOLE POINT, AND IT WAS REACHABLE ONLY THROUGH A CODE
+//    SIGNATURE. `AppGroup` exists because a re-signed IPA is granted somebody
+//    else's groups and cannot ever be granted ours; the resolver that turns the
+//    granted SET into the ONE identifier both processes will use is therefore
+//    the safety property. Two processes that disagree about it sit in different
+//    containers and the failure is silent — the log file simply has two halves
+//    and nobody says why.
+//
+//    So the choice is a pure function and these checks RUN it, over the shape a
+//    re-signer actually produces (the profile this was written against grants
+//    `group.e7646f4c0fb134c4.1 … .5`, in no particular order).
+do {
+    check(AppGroup.pick(granted: [AppGroup.canonical]) == AppGroup.canonical,
+          "🚨 a build that HAS our group keeps using it — the official build must not be moved to somebody else's container by this change")
+    check(AppGroup.pick(granted: [AppGroup.canonical, "group.e7646f4c0fb134c4.1"]) == AppGroup.canonical,
+          "🚨 …and it wins even when the build holds other groups too — canonical first, always")
+
+    let resigned = ["group.e7646f4c0fb134c4.5", "group.e7646f4c0fb134c4.2",
+                    "group.e7646f4c0fb134c4.1", "group.e7646f4c0fb134c4.4",
+                    "group.e7646f4c0fb134c4.3"]
+    check(AppGroup.pick(granted: resigned) == "group.e7646f4c0fb134c4.1",
+          "🚨 a re-signed build uses the first granted group in SORTED order — not the first in the array, which is the signer's order and need not match between the app and the appex")
+    check(AppGroup.pick(granted: resigned) == AppGroup.pick(granted: Array(resigned.reversed())),
+          "🚨 ORDER OF THE GRANTED ARRAY CANNOT CHANGE THE ANSWER — this is the property that keeps the app and the extension in the same container when they are signed by different tools")
+    check(AppGroup.pick(granted: [String]()) == nil,
+          "a build granted no group at all resolves to nil, and the caller keeps the old 'ask for the canonical one' behaviour")
+
+    // And the chosen group is what the container lookup asks about — a decision
+    // nothing consumes is worth nothing.
+    let appGroup = codeWithoutComments("VKTurnProxy/VKTurnProxy/AppGroup.swift")
+    // 🚨 Newline-agnostic on purpose: this repo is developed on Windows with
+    //    core.autocrlf, so a check written against "\n" passes locally and
+    //    fails nobody — until it runs on a machine whose checkout is CRLF.
+    let containerLookup = appGroup.components(separatedBy: .newlines)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+    check(containerLookup.contains("forSecurityApplicationGroupIdentifier: id"),
+          "the resolved identifier is what the container lookup asks for")
+    check(!appGroup.contains("\"group.com.vkturnproxy.app\")?.appendingPathComponent"),
+          "🚨 no call site reaches for the canonical literal directly again — that is exactly the shape that broke every re-signed build")
+
+    // 🚨 AND THE KEYCHAIN HALF, WHICH IS A DIFFERENT BUG. The old fallback was
+    //    the process default group, derived from the bundle id — so the app
+    //    (`…app`) and the extension (`…app.tunnel`) resolved DIFFERENT
+    //    keychains, and the cookie the app saved read back as nil. VKAuth/WBAuth
+    //    then said "no valid cookie" while the screen showed a logged-in
+    //    account. The fix re-prefixes our suffix with the signing team's
+    //    wildcard, which both processes compute identically.
+    let team = "TD7NS5K83C"
+    check(AppGroup.pickKeychainGroup(granted: [team + ".*", "com.apple.token"]) == team + ".com.vkturnproxy.shared",
+          "🚨 a re-signer's team wildcard is re-prefixed with our suffix — the name both processes will agree on")
+    check(AppGroup.pickKeychainGroup(granted: ["CDMQ33VFQC.com.vkturnproxy.shared"]) == "CDMQ33VFQC.com.vkturnproxy.shared",
+          "an explicit grant for our suffix is used verbatim — the official build is untouched")
+    check(AppGroup.pickKeychainGroup(granted: ["TD7NS5K83C.com.vkturnproxy.shared",
+                                              "TD7NS5K83C.*"]) == "TD7NS5K83C.com.vkturnproxy.shared",
+          "🚨 an explicit grant BEATS the wildcard — a group spelled in the signature is entitled by definition and must not be re-derived")
+    check(AppGroup.pickKeychainGroup(granted: ["com.apple.token"]) == nil,
+          "🚨 no grant we can use means nil, i.e. the process default — the fallback has to stay reachable, or a build with an unusual profile loses the Keychain entirely")
+    check(AppGroup.pickKeychainGroup(granted: ["com.apple.token", "TD7NS5K83C.*"]) == "TD7NS5K83C.com.vkturnproxy.shared",
+          "…and `com.apple.token`, which is present on every profile, is never mistaken for a team wildcard")
+
+    check(appGroup.contains("probeKeychainGroup("),
+          "🚨 the DERIVED name is PROBED before use — whether iOS resolves `TEAM.*` to a name spelled at runtime is not documented, and a build where every cookie write fails with -34018 is worse than the one that degraded")
+    check(appGroup.contains("if e.keychainAccessGroups.contains(chosen) { return chosen }"),
+          "…while an explicitly granted name is NOT probed: it is entitled by construction")
+
+    // 🚨 AND IT HAS TO BE THE ONLY PLACE THAT ASKS. One call site left spelling
+    //    a group literally is enough to strand ONE file — the log, the cred
+    //    cache, the device id — in a container the other process cannot open,
+    //    and the symptom is "it just doesn't remember", with nothing in any log.
+    //    Scanned over the tree rather than a list, so a new file is covered the
+    //    day it is added.
+    let swiftSources = swiftFiles(under: "VKTurnProxy")
+    // 🚨 A scan over an empty list is green for ever. The walk is what finds the
+    //    files, so a broken walk must FAIL rather than quietly check nothing.
+    check(swiftSources.count > 20,
+          "the Swift tree was walked for the hardcode scan (\(swiftSources.count) files)")
+    var offenders: [String] = []
+    for path in swiftSources {
+        // `AppGroup.swift` is the resolver: a literal in there is the thing
+        // being resolved, not a call site that skipped it.
+        guard !path.hasSuffix("AppGroup.swift") else { continue }
+        let code = codeWithoutComments(path)
+        // ⚠️ `UserDefaults(suiteName:` is scanned only for a `group.` literal: a
+        //    private suite for this app alone is legitimate and has nothing to
+        //    do with App Groups. The other two APIs take nothing BUT a shared
+        //    group, so a literal there is a hardcode by definition.
+        for needle in ["forSecurityApplicationGroupIdentifier: \"",
+                       "UserDefaults(suiteName: \"group.",
+                       "kSecAttrAccessGroup as String: \""] {
+            if code.contains(needle) { offenders.append("\(path) → \(needle)") }
+        }
+    }
+    check(offenders.isEmpty,
+          "🚨 no Swift file names a shared group LITERALLY (container, suite or keychain): \(offenders.joined(separator: "; "))")
+
+    // 🚨 The extension is a SEPARATE signature and runs the resolver itself, so
+    //    it has to COMPILE the resolver. The app target takes the whole folder
+    //    and gets it for free; the extension lists its files one by one, which
+    //    is exactly where a new file is forgotten.
+    let project = try? String(contentsOfFile: "VKTurnProxy/project.yml", encoding: .utf8)
+    check(project?.contains("- path: VKTurnProxy/AppGroup.swift") == true,
+          "the PacketTunnel target compiles AppGroup.swift — without it the extension does not build, and with it the two processes resolve the SAME group")
 }
 
 print("")

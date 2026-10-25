@@ -84,9 +84,7 @@ enum BackupManager {
     /// backup logic is self-contained and won't break if CredCache ever
     /// computes the path differently.
     private static var credsPoolURL: URL? {
-        FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.vkturnproxy.app"
-        )?.appendingPathComponent("creds-pool.json")
+        AppGroup.containerURL?.appendingPathComponent("creds-pool.json")
     }
 
     // MARK: - Cred mode (anonymous / VK / WB)
