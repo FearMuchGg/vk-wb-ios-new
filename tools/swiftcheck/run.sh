@@ -61,6 +61,10 @@ SOURCES=(
     # whose provider channel is refused. Compiled because it is the ONE
     # definition of the key and the payload shape shared by both processes.
     "$S/StatsMirror.swift"
+    # The routing verdict the extension parks in the App Group for builds whose
+    # provider channel is refused — the second cross-process file, and the one
+    # that decides whether leaving DIRECT reconnects the tunnel.
+    "$S/DirectMirror.swift"
     "$S/VPNConfigFailure.swift"
     "$S/DisconnectReason.swift"
     "$S/ConnectButtonAction.swift"

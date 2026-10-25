@@ -4978,6 +4978,119 @@ do {
           "a reply on the real channel outranks the mirror again")
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+print("DirectMirror: a refused channel still confirms a DIRECT switch")
+
+// 🚨 A REFUSED PROVIDER CHANNEL MUST NOT BE READ AS "THE ROUTES ARE UNKNOWN".
+//
+//     `setDirectMode` asks the extension what its routes became and repairs an
+//     unconfirmed return to the tunnel by RECONNECTING. On a re-signed build
+//     both round trips always come back empty — so leaving DIRECT reconnected
+//     the whole VPN (user-reported 2026-10-25) on a tunnel that was never in
+//     doubt. The extension parks its settled verdict in the App Group, and the
+//     app reads it only after the channel has said nothing.
+//
+//     ⚖️ RUN, NOT SCANNED, for the same reason as the stats mirror: the stamp
+//     rule and the round trip are the contract between the two processes.
+do {
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("swiftcheck-directmirror-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    DirectMirror.clear(from: dir)
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    DirectMirror.write(direct: true, into: dir, now: t0)
+    check(DirectMirror.read(from: dir, notBefore: t0.addingTimeInterval(-0.5), now: t0.addingTimeInterval(1)) == true,
+          "the verdict the extension settled on reads back in the app's half — and it is the ROUTES, "
+          + "not the profile the app just wrote")
+    // 🚨 OFF IS A REAL ANSWER, and it has to survive the round trip as one: a
+    //    verdict that only distinguishes "DIRECT" from "nothing" would send every
+    //    OFF back to the repair path it exists to replace.
+    DirectMirror.write(direct: false, into: dir, now: t0)
+    check(DirectMirror.read(from: dir, notBefore: t0, now: t0.addingTimeInterval(1)) == false,
+          "…and an OFF verdict comes back as OFF rather than as nil")
+
+    // 🚨 THE `notBefore` RULE IS THE POINT, and it is not an age limit: DIRECT is
+    //    a state a user can sit in for hours, so an OLD file is not stale. A
+    //    file written BEFORE the question, however, describes the previous
+    //    change — and answering with it would report that change as this one's.
+    DirectMirror.write(direct: true, into: dir, now: t0)
+    check(DirectMirror.read(from: dir, notBefore: t0.addingTimeInterval(30), now: t0.addingTimeInterval(31)) == nil,
+          "🚨 a verdict written BEFORE the switch was asked for is NOT an answer — it belongs to the previous change")
+    check(DirectMirror.read(from: dir, notBefore: t0.addingTimeInterval(5), now: t0.addingTimeInterval(6)) == nil,
+          "…and the rule holds well past the clock skew two processes are given")
+    // A stamp from the future is a clock change, not an infinitely fresh answer.
+    check(DirectMirror.read(from: dir, notBefore: t0, now: t0.addingTimeInterval(-5)) == nil,
+          "🚨 a stamp in the FUTURE is a clock change, not an eternally fresh verdict")
+    check(DirectMirror.read(from: dir, notBefore: t0, now: t0.addingTimeInterval(1000)) == nil,
+          "🚨 a verdict from a session long gone is not this switch's answer either")
+    DirectMirror.clear(from: dir)
+    check(DirectMirror.read(from: dir, notBefore: Date(timeIntervalSince1970: 0), now: t0.addingTimeInterval(1)) == nil,
+          "clear() drops the verdict — a new session must not inherit the last one's routing state")
+    DirectMirror.write(direct: true, into: nil)
+    DirectMirror.clear(from: nil)
+    check(DirectMirror.read(from: nil, notBefore: Date(timeIntervalSince1970: 0)) == nil,
+          "no App Group means no verdict, and neither half traps")
+
+    let directMirrorSource = codeWithoutComments("VKTurnProxy/VKTurnProxy/DirectMirror.swift")
+    check(!directMirrorSource.contains("UserDefaults"),
+          "🚨 the verdict is a FILE — a suite goes through cfprefsd, whose flush the other process outruns")
+    check(directMirrorSource.contains("options: .atomic"),
+          "🚨 and the write is atomic: the app polls it while the extension rewrites it")
+
+    let provider = codeWithoutComments("VKTurnProxy/PacketTunnel/PacketTunnelProvider.swift")
+    // 🚨 ONE WRITE, FROM THE SETTLED MACHINE. A second write site (say, at the
+    //    request) would let an INTENT be mistaken for an APPLY — build 310's
+    //    finding, which the whole confirmation exists to keep out of the UI.
+    check(provider.components(separatedBy: "DirectMirror.write(").count - 1 == 1,
+          "🚨 exactly ONE place writes the verdict — an intent must never be mistaken for an apply")
+    check(provider.contains("DirectMirror.write(direct: applied, into: AppGroup.containerURL)"),
+          "…from the SETTLED routes, through the same App Group resolver as everything else")
+    if let s = provider.range(of: "private func settleDirect() {") {
+        let body = String(provider[s.upperBound...].prefix(1200))
+        check(inOrder(body, ["let applied = directSync.applied",
+                             "DirectMirror.write(direct: applied, into: AppGroup.containerURL)"]),
+              "🚨 …and it records `applied`, the field DirectRouteSync only sets on an apply that "
+              + "SUCCEEDED and left the TUN descriptor in place")
+    } else {
+        check(false, "could not find settleDirect in the provider")
+    }
+    check(provider.components(separatedBy: "DirectMirror.clear(from: AppGroup.containerURL)").count - 1 == 2,
+          "the verdict dies with the session — start-failure and stop both drop it, or a later switch "
+          + "is answered by a tunnel that is gone")
+
+    let tm = codeWithoutComments("VKTurnProxy/VKTurnProxy/TunnelManager.swift")
+    // 🚨 THE CLOCK IS READ BEFORE THE QUESTION IS ASKED. Reading it after the
+    //    send would accept a verdict from the previous change that happened to
+    //    land in the window.
+    if let s = tm.range(of: "private func confirmDirectApplied(") {
+        let body = String(tm[s.upperBound...].prefix(2500))
+        check(inOrder(body, ["let askedAt = Date()", "directRoundTrip(\"set_direct:",
+                             "directRoundTrip(\"get_direct", "directMirrorVerdict(askedAt: askedAt)"]),
+              "🚨 the App Group is asked only AFTER both round trips have failed, and with a clock "
+              + "taken BEFORE the first send — otherwise a slow reply and a stale verdict are "
+              + "indistinguishable")
+    } else {
+        check(false, "could not find confirmDirectApplied in TunnelManager")
+    }
+    check(tm.contains("DirectMirror.read(from: AppGroup.containerURL, notBefore: askedAt)"),
+          "the app reads the verdict through the same resolver and the same clock")
+    // 🚨 AND IT NEVER FILTERS ON THE VALUE. Waiting for the routes to already
+    //    match the request would make the confirmation assume what it exists to
+    //    establish — and the mismatched case, the one that matters, would never
+    //    be reported. The signature is where that is decided: no `want` argument,
+    //    so no read can be conditioned on the answer agreeing.
+    check(tm.contains("private func directMirrorVerdict(askedAt: Date) async -> Bool?")
+          && !tm.contains("directMirrorVerdict(askedAt: askedAt, want:"),
+          "🚨 the verdict is read WITHOUT the wanted value — otherwise a disagreement, which is the "
+          + "whole finding, would read as \"nothing arrived\"")
+
+    // 🚨 AND THE EXTENSION MUST COMPILE IT. It lists its sources one by one.
+    let project = try? String(contentsOfFile: "VKTurnProxy/project.yml", encoding: .utf8)
+    check(project?.contains("- path: VKTurnProxy/DirectMirror.swift") == true,
+          "the PacketTunnel target compiles DirectMirror.swift — the writer lives in the extension")
+}
+
 print("")
 if failures == 0 {
     print("swiftcheck: all checks passed")

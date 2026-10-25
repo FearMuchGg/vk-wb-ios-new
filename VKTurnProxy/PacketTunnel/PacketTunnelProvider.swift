@@ -444,6 +444,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // path monitor is — the app reads it without knowing which start it
         // came from.
         stopStatsMirror()
+        // …and no routing verdict either: a routing state left by a session that
+        // never came up would answer the next switch with something this tunnel
+        // never applied.
+        DirectMirror.clear(from: AppGroup.containerURL)
         backend.turnOff()
         clearBackend(backend)
         completionHandler(stopped ? Self.stoppedDuringStartError() : error)
@@ -1053,6 +1057,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         stopAuthErrorWatchdog()
         stopCsqttWatchdog()
         stopStatsMirror()
+        // The routing verdict dies with the session that produced it: the next
+        // switch must be answered by ITS OWN apply, and a file left here would
+        // otherwise confirm a change nobody made.
+        DirectMirror.clear(from: AppGroup.containerURL)
 
         // Safety net: ensure completionHandler is called exactly once
         // within 3 seconds even if wgTurnOff hangs. Without this, iOS
@@ -1583,6 +1591,14 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 + "\(directSync.applied ? "DIRECT" : "tunnelled"). The app is told the ROUTES.")
         }
         let applied = directSync.applied
+        // 🚨 THE SAME ANSWER GOES INTO THE APP GROUP, and this is the single
+        // point that may write it: the machine has come to rest, so `applied`
+        // is a finished apply rather than an intent. On a build re-signed by a
+        // third party the provider channel is refused outright, the app's
+        // `set_direct:` never hears back, and an unconfirmed OFF used to be
+        // repaired by RECONNECTING the whole tunnel — the user's report of
+        // 2026-10-25. The file is the channel such a build still has.
+        DirectMirror.write(direct: applied, into: AppGroup.containerURL)
         let waiters = directWaiters
         directWaiters.removeAll()
         for waiter in waiters { waiter(applied) }

@@ -1757,10 +1757,24 @@ class TunnelManager: ObservableObject {
         case silent
     }
 
+    /// 🚨 How long the App Group is worth waiting for once the provider channel
+    /// has said nothing at all. An apply is ~420 ms measured on device, and the
+    /// extension writes its verdict from the apply's own completion, so this is
+    /// several applies of slack — not a timeout on a slow reply, which is what
+    /// the two round trips above already spent.
+    private static let directMirrorWait: TimeInterval = 3.0
+
     /// Sends `set_direct:` and waits for the extension's report of the state it
     /// actually applied; if that is lost, asks again with `get_direct` rather
-    /// than guessing.
+    /// than guessing — and if the CHANNEL ITSELF is refused, reads the verdict
+    /// the extension parks in the App Group.
     private func confirmDirectApplied(_ want: Bool) async -> DirectAck {
+        // 🚨 THE QUESTION'S CLOCK, TAKEN BEFORE THE QUESTION. The mirror is only
+        // an answer to an apply that began after this instant: a snapshot written
+        // earlier describes the PREVIOUS change, and this build's DIRECT can be
+        // hours old (a state a user simply sits in), so "the file exists" says
+        // nothing at all.
+        let askedAt = Date()
         // ~420 ms measured per apply on device, and a request that arrives while
         // one is in flight is applied after it — so two applies plus slack. Past
         // this the reply is not slow, it is gone.
@@ -1772,7 +1786,49 @@ class TunnelManager: ObservableObject {
         if let applied = DirectRouteSync.parseReply(await directRoundTrip("get_direct", timeout: 2.0)) {
             return .applied(applied)
         }
+        // 🚨 SILENCE IS NOT A VERDICT, AND THE CHANNEL IS NOT THE ONLY ONE.
+        // On a build re-signed by Sideloadly / eSign / Feather the provider
+        // channel is refused by the OS outright, so BOTH round trips come back
+        // empty every single time — and the app cannot tell that from a
+        // genuinely unresponsive extension. Reporting `.silent` there is not a
+        // cosmetic detail: for the OFF direction it triggers the leak repair,
+        // which RECONNECTS the whole tunnel (user-reported 2026-10-25: leaving
+        // DIRECT reconnected the VPN). The App Group is the one channel such a
+        // build still has, and the extension writes its settled verdict there
+        // for exactly this reason.
+        //
+        // 🚨 THE VERDICT IS THE APPLIED ONE, NOT THE PROFILE'S. The extension
+        // only writes it from the completion of an apply that succeeded AND left
+        // the TUN descriptor in place, so reading it cannot turn "the profile
+        // says DIRECT" into a confirmation — which is the mistake build 310
+        // documented.
+        if let applied = await directMirrorVerdict(askedAt: askedAt) {
+            SharedLogger.shared.log("[App] direct: the provider channel is silent — the extension's "
+                + "own verdict in the App Group says the routes are "
+                + (applied ? "DIRECT" : "tunnelled"))
+            return .applied(applied)
+        }
         return .silent
+    }
+
+    /// Waits for a routing verdict the extension wrote AFTER `askedAt`, or nil
+    /// when none appears within [[directMirrorWait]].
+    ///
+    /// 🚨 IT POLLS RATHER THAN READING ONCE, and it never filters on the VALUE:
+    /// the apply is asynchronous, so a single read straight after a refused send
+    /// would miss a verdict that lands milliseconds later. Waiting for the
+    /// ANSWER'S VALUE instead would beg the question — it would report success
+    /// only when the routes already matched the request, which is precisely what
+    /// the confirmation exists to establish.
+    private func directMirrorVerdict(askedAt: Date) async -> Bool? {
+        let deadline = Date().addingTimeInterval(Self.directMirrorWait)
+        while true {
+            if let applied = DirectMirror.read(from: AppGroup.containerURL, notBefore: askedAt) {
+                return applied
+            }
+            guard Date() < deadline else { return nil }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
     }
 
     /// One provider-message round trip with a deadline. Returns nil when the

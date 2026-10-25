@@ -176,6 +176,12 @@ targets:
       # process, the READER in the app, and one file keeps the key and the
       # payload shape from drifting apart across the process boundary.
       - path: VKTurnProxy/StatsMirror.swift
+      # DirectMirror.swift — the routing verdict the extension leaves in the
+      # App Group for the same kind of build, and for a sharper reason: without
+      # it a refused channel reads as "the routes are unknown", and an
+      # unconfirmed return to the tunnel is repaired by RECONNECTING. The
+      # WRITER is this process, the READER is the app.
+      - path: VKTurnProxy/DirectMirror.swift
     info:
       path: PacketTunnel/Info.plist
       properties:
