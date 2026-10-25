@@ -57,6 +57,10 @@ SOURCES=(
     # Which App Group this build may use. Compiled because SharedLogger and
     # CredCache — both compiled here — ask it for the shared container.
     "$S/AppGroup.swift"
+    # The counter snapshot the extension parks in the App Group for builds
+    # whose provider channel is refused. Compiled because it is the ONE
+    # definition of the key and the payload shape shared by both processes.
+    "$S/StatsMirror.swift"
     "$S/VPNConfigFailure.swift"
     "$S/DisconnectReason.swift"
     "$S/ConnectButtonAction.swift"

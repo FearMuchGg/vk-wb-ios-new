@@ -299,6 +299,17 @@ class TunnelManager: ObservableObject {
     private var foregroundObserver: NSObjectProtocol?
     private var statsTimer: Timer?
 
+    /// True while what the screen shows comes from the extension's App Group
+    /// mirror instead of the provider channel. Kept so the flip is logged once,
+    /// not every two seconds.
+    private var statsFromMirror = false
+
+    /// True once `sendProviderMessage` has THROWN for this session. That is a
+    /// refusal by the OS, not latency, so the mirror may be read at once
+    /// instead of after four silent polls. Cleared when a reply finally
+    /// arrives or the session ends.
+    private var statsChannelRefused = false
+
     // For rate calculation
     private var prevTx: Int64 = 0
     private var prevRx: Int64 = 0
@@ -2714,6 +2725,11 @@ class TunnelManager: ObservableObject {
         missedStatsPolls = 0
         live.statsChannelDown = false
         statsChannelLoggedReason = nil
+        // A new session has its own channel: the previous session's refusal
+        // says nothing about this one, and carrying it over would have the
+        // mirror answering on the FIRST poll of a channel that may well work.
+        statsChannelRefused = false
+        statsFromMirror = false
         // Fetch immediately, then every 2 seconds.
         // Add to .common RunLoop mode so the timer fires even during
         // UI animations (e.g., SwiftUI sheet dismiss transitions).
@@ -2728,6 +2744,14 @@ class TunnelManager: ObservableObject {
     }
 
     private func stopStatsPolling() {
+        // The mirror's own freshness check (StatsMirror.read, 10s) already
+        // keeps a dead session's numbers off a new screen, so this is not what
+        // makes the fallback correct. It is here for the one case that check
+        // cannot see: connect → disconnect → connect within ten seconds, where
+        // a mirror from the first session is still "fresh" by the clock.
+        statsFromMirror = false
+        statsChannelRefused = false
+        StatsMirror.clear(from: AppGroup.containerURL)
         statsTimer?.invalidate()
         statsTimer = nil
         // Do NOT clear captcha state here — it must survive across
@@ -2773,7 +2797,207 @@ class TunnelManager: ObservableObject {
         }
     }
 
+    /// Applies the extension's App Group copy of the counters when the channel
+    /// has gone quiet. Returns true when a fresh snapshot was applied (for the
+    /// caller's own logic; the poll itself goes out either way).
+    ///
+    /// 🚨 IT WAITS FOR THE CHANNEL TO LOOK DEAD (four unanswered polls, one
+    /// before the banner's five). Applying it while a reply is also on its way
+    /// would feed `applyStatsData` twice in one poll, and the second call would
+    /// compute the rate from a delta measured over milliseconds — a spike in
+    /// the TX/RX boxes for no reason at all.
+    private func applyMirrorIfFresh() -> Bool {
+        // Two different proofs that the channel is not going to answer: the
+        // slow one is silence (four polls), the fast one is the throw — a
+        // refused channel fails the send outright on the FIRST poll, and
+        // waiting for four silences on top of that only keeps "—" on screen
+        // for six extra seconds on exactly the builds this exists for.
+        guard missedStatsPolls >= 4 || statsFromMirror || statsChannelRefused else { return false }
+        guard let json = StatsMirror.read(from: AppGroup.containerURL),
+              let data = json.data(using: .utf8),
+              applyStatsData(data) else {
+            // No usable snapshot (the extension stopped, the group is
+            // unavailable on this build, or the copy is older than ten
+            // seconds) — say nothing and let the audit trail below decide
+            // whether the channel is actually down, exactly as before.
+            statsFromMirror = false
+            return false
+        }
+        if !statsFromMirror {
+            statsFromMirror = true
+            // Logged on the FLIP, not per poll: this runs every two seconds
+            // for as long as the session lasts.
+            debugLog("stats: канал расширения молчит — счётчики берутся из зеркала в App Group")
+        }
+        // A mirror that answers IS an answer: applyStatsData has already
+        // cleared the "channel down" state, so the orange banner disappears
+        // by itself even though the IPC channel is permanently refused.
+        return true
+    }
+
+    /// Decodes ONE stats payload and applies it to the screen, whatever its
+    /// origin: a reply on the provider channel, or a snapshot the extension
+    /// left in the App Group (see StatsMirror).
+    ///
+    /// 🚨 ONE PATH, ON PURPOSE. The counters, the rates, the uptime origin, the
+    /// captcha machine and the auth-error stop all live here, so a payload from
+    /// the mirror cannot behave subtly differently from one that came over the
+    /// channel — the mirror exists precisely for the builds where the channel
+    /// never answers, and those are the builds nobody can debug by hand.
+    /// Returns false when the bytes are not a stats payload.
+    @discardableResult
+    private func applyStatsData(_ data: Data) -> Bool {
+        guard let newStats = try? JSONDecoder().decode(TunnelStats.self, from: data) else { return false }
+        self.missedStatsPolls = 0
+        self.live.statsReceivedOnce = true
+        // Keep the Live Activity's staleDate rolling forward
+        // while the app is alive: a session left open longer
+        // than the stale window would otherwise start claiming
+        // it doesn't know a state we are actively watching.
+        // Throttled inside the controller — this fires every 2s.
+        self.syncLiveActivity()
+        if self.live.statsChannelDown {
+            self.live.statsChannelDown = false
+            self.debugLog("stats channel recovered")
+        }
+        self.statsChannelLoggedReason = nil
+        let now = Date()
+        let dt = now.timeIntervalSince(self.prevTime)
+        if dt > 0 && self.prevTx > 0 {
+            self.live.txRate = Double(newStats.txBytes - self.prevTx) / dt
+            self.live.rxRate = Double(newStats.rxBytes - self.prevRx) / dt
+        }
+        self.prevTx = newStats.txBytes
+        self.prevRx = newStats.rxBytes
+        self.prevTime = now
+        self.live.stats = newStats
+
+        // VKAuth: the extension reports a fatal cookie rejection
+        // via auth_error. Surface it and stop the tunnel (we
+        // can't show a login WebView from the background).
+        if let ae = newStats.authError, !ae.isEmpty {
+            self.debugLog("VKAuth: stats.auth_error='\(ae)' — stopping tunnel")
+            self.errorMessage = "Сессия VK отклонена или истекла. Войдите заново в Настройках."
+            self.stopTunnelInternally()
+            // The payload WAS applied (this is the last thing it does), so the
+            // caller must not chase a mirror copy of the same session.
+            return true
+        }
+
+        // Sync connectedAt from extension-reported uptime so
+        // the StatsView Uptime ticker reflects how long the
+        // *tunnel* (extension's Proxy instance) has actually
+        // been running, not how long it's been since the main
+        // app last attached. Without this, iOS jetsam'ing the
+        // main app during sleep and re-launching it on next
+        // foreground used to reset the locally-stamped origin
+        // — observed in vpn.lte.0.log on 2026-05-03 where two
+        // "App launched" events at 11:56 and 12:04 collapsed
+        // a 40+ minute connected session into a "0:07" Uptime
+        // display.
+        //
+        // Only sync when the tunnel is actually .connected
+        // and the extension reports a positive uptime. The
+        // observeStatus initial-stamp fallback still seeds
+        // connectedAt for the brief window before the first
+        // stats poll responds; this just refines it once the
+        // authoritative value is available.
+        if self.status == .connected && newStats.tunnelUptimeSec > 0 {
+            let originFromExtension = now.addingTimeInterval(-TimeInterval(newStats.tunnelUptimeSec))
+            // Avoid pointless re-publishes when the value
+            // doesn't move — drift is at most a few hundred
+            // milliseconds per poll due to RPC latency, so
+            // anything <1s is just noise that would force
+            // SwiftUI to re-render TimelineView dependents.
+            if let existing = self.live.connectedAt,
+               abs(existing.timeIntervalSince(originFromExtension)) < 1 {
+                // close enough, keep current
+            } else {
+                self.live.connectedAt = originFromExtension
+            }
+        }
+
+        // Captcha detection and route restoration logic.
+        //
+        // Primary trigger: activeConns > 0 means the DTLS/TURN proxy
+        // successfully connected — captcha is truly resolved.
+        // This replaces the fragile 5-second time-based debounce which
+        // failed because Timer.scheduledTimer uses .default RunLoop mode
+        // and doesn't fire during SwiftUI sheet-dismiss animations.
+        let captchaURL = newStats.captchaImageURL
+        let hasCaptcha = captchaURL != nil && !captchaURL!.isEmpty
+
+        // Debug: log every stats poll when captcha state is relevant
+        if self.captchaPending || hasCaptcha {
+            self.debugLog("stats: hasCaptcha=\(hasCaptcha) pending=\(self.captchaPending) conns=\(newStats.activeConns)")
+        }
+
+        if hasCaptcha {
+            if !self.captchaPending {
+                // Only show captcha UI if there are NO active connections.
+                // If connections are alive, traffic flows and the Go-side
+                // probe goroutine will handle captcha retry automatically.
+                // Showing captcha sheet with active connections causes
+                // annoying empty-sheet loops (VK returns stale URLs).
+                if newStats.activeConns > 0 {
+                    self.debugLog("captcha DETECTED but activeConns=\(newStats.activeConns), ignoring (connections alive)")
+                } else {
+                    self.captchaPending = true
+                    self.captchaImageURL = captchaURL
+                    self.captchaSID = newStats.captchaSID
+                    self.lastCaptchaShowTime = Date()
+                    // Ask the extension for a fresh URL just in case
+                    // this stats URL is stale (e.g., app spent time in
+                    // background between Go publishing the URL and us
+                    // rendering the WebView). Does not block.
+                    self.refreshCaptchaURL()
+                    self.debugLog("captcha DETECTED, activeConns=0, refreshed URL")
+                    // DIAGNOSTIC: try URLSession to the same URL the
+                    // WebView is about to load. If URLSession works
+                    // while WebView reports "offline", the issue is
+                    // specific to WKWebView's Web Content Process,
+                    // not main-app network access.
+                    if let urlStr = captchaURL {
+                        self.runCaptchaURLSessionDiagnostic(urlString: urlStr)
+                    }
+                }
+            } else if self.captchaImageURL != captchaURL {
+                // URL changed (e.g., periodic probe got a fresh captcha URL)
+                self.captchaImageURL = captchaURL
+                self.captchaSID = newStats.captchaSID
+                self.debugLog("captcha URL CHANGED")
+            }
+        } else if self.captchaPending && newStats.activeConns > 0 {
+            // Captcha URL is empty AND we have active connections.
+            // This is the reliable signal that captcha was resolved
+            // and the proxy reconnected successfully. In full-tunnel
+            // mode there are no deferred routes to restore — tunnel
+            // settings were applied once in the extension's
+            // setTunnelNetworkSettings call after bootstrap-ready.
+            self.debugLog("captcha RESOLVED — activeConns=\(newStats.activeConns)")
+            self.captchaPending = false
+            self.captchaImageURL = nil
+            self.captchaSID = nil
+            self.lastCaptchaShowTime = nil
+            // If the auto-refresh timer is still ticking (e.g. a
+            // token was captured while overlay was visible),
+            // tear it down explicitly so it can't fire after
+            // the sheet has dismissed.
+            if self.captchaAutoRefreshTimer != nil {
+                self.debugLog("captcha auto-refresh: captcha RESOLVED, stopping timer")
+                self.stopCaptchaAutoRefresh()
+            }
+        }
+        return true
+    }
+
     private func fetchStats() {
+        // The mirror is read FIRST but does not replace the poll: the channel
+        // is still asked every time, because a channel that answered late once
+        // does recover, and nothing else would ever notice if we stopped
+        // asking. Reading first only means the screen is already showing
+        // numbers by the time the (possibly refused) send comes back.
+        _ = applyMirrorIfFresh()
         guard let session = manager?.connection as? NETunnelProviderSession else { return }
         guard let msg = "get_stats".data(using: .utf8) else { return }
         // Watchdog: sendProviderMessage can fail two ways — it throws (caught
@@ -2793,7 +3017,14 @@ class TunnelManager: ObservableObject {
         // tree inside a NavigationView, which in this app has a history of
         // popping whatever screen is pushed. The user-visible blanks do not
         // wait for this: they are gated on statsReceivedOnce and appear at once.
-        if status == .connected {
+        //
+        // 🚨 EXCEPT WHEN THE MIRROR IS ANSWERING. There the channel is refused
+        // FOR EVER, not for a moment, and the counters on screen are live from
+        // the App Group: tripping the banner here would flash it up and down
+        // every two seconds, i.e. rebuild the view tree inside a NavigationView
+        // — which in this app pops pushed screens. The banner exists to say
+        // "nothing to show", and something is being shown.
+        if status == .connected && !statsFromMirror {
             missedStatsPolls += 1
             if missedStatsPolls >= 5 {
                 noteStatsChannelDown("no reply to \(missedStatsPolls) consecutive polls")
@@ -2803,146 +3034,11 @@ class TunnelManager: ObservableObject {
             try session.sendProviderMessage(msg) { [weak self] response in
                 Task { @MainActor in
                     guard let self = self, let data = response else { return }
-                    if let newStats = try? JSONDecoder().decode(TunnelStats.self, from: data) {
-                        self.missedStatsPolls = 0
-                        self.live.statsReceivedOnce = true
-                        // Keep the Live Activity's staleDate rolling forward
-                        // while the app is alive: a session left open longer
-                        // than the stale window would otherwise start claiming
-                        // it doesn't know a state we are actively watching.
-                        // Throttled inside the controller — this fires every 2s.
-                        self.syncLiveActivity()
-                        if self.live.statsChannelDown {
-                            self.live.statsChannelDown = false
-                            self.debugLog("stats channel recovered")
-                        }
-                        self.statsChannelLoggedReason = nil
-                        let now = Date()
-                        let dt = now.timeIntervalSince(self.prevTime)
-                        if dt > 0 && self.prevTx > 0 {
-                            self.live.txRate = Double(newStats.txBytes - self.prevTx) / dt
-                            self.live.rxRate = Double(newStats.rxBytes - self.prevRx) / dt
-                        }
-                        self.prevTx = newStats.txBytes
-                        self.prevRx = newStats.rxBytes
-                        self.prevTime = now
-                        self.live.stats = newStats
-
-                        // VKAuth: the extension reports a fatal cookie rejection
-                        // via auth_error. Surface it and stop the tunnel (we
-                        // can't show a login WebView from the background).
-                        if let ae = newStats.authError, !ae.isEmpty {
-                            self.debugLog("VKAuth: stats.auth_error='\(ae)' — stopping tunnel")
-                            self.errorMessage = "Сессия VK отклонена или истекла. Войдите заново в Настройках."
-                            self.stopTunnelInternally()
-                            return
-                        }
-
-                        // Sync connectedAt from extension-reported uptime so
-                        // the StatsView Uptime ticker reflects how long the
-                        // *tunnel* (extension's Proxy instance) has actually
-                        // been running, not how long it's been since the main
-                        // app last attached. Without this, iOS jetsam'ing the
-                        // main app during sleep and re-launching it on next
-                        // foreground used to reset the locally-stamped origin
-                        // — observed in vpn.lte.0.log on 2026-05-03 where two
-                        // "App launched" events at 11:56 and 12:04 collapsed
-                        // a 40+ minute connected session into a "0:07" Uptime
-                        // display.
-                        //
-                        // Only sync when the tunnel is actually .connected
-                        // and the extension reports a positive uptime. The
-                        // observeStatus initial-stamp fallback still seeds
-                        // connectedAt for the brief window before the first
-                        // stats poll responds; this just refines it once the
-                        // authoritative value is available.
-                        if self.status == .connected && newStats.tunnelUptimeSec > 0 {
-                            let originFromExtension = now.addingTimeInterval(-TimeInterval(newStats.tunnelUptimeSec))
-                            // Avoid pointless re-publishes when the value
-                            // doesn't move — drift is at most a few hundred
-                            // milliseconds per poll due to RPC latency, so
-                            // anything <1s is just noise that would force
-                            // SwiftUI to re-render TimelineView dependents.
-                            if let existing = self.live.connectedAt,
-                               abs(existing.timeIntervalSince(originFromExtension)) < 1 {
-                                // close enough, keep current
-                            } else {
-                                self.live.connectedAt = originFromExtension
-                            }
-                        }
-
-                        // Captcha detection and route restoration logic.
-                        //
-                        // Primary trigger: activeConns > 0 means the DTLS/TURN proxy
-                        // successfully connected — captcha is truly resolved.
-                        // This replaces the fragile 5-second time-based debounce which
-                        // failed because Timer.scheduledTimer uses .default RunLoop mode
-                        // and doesn't fire during SwiftUI sheet-dismiss animations.
-                        let captchaURL = newStats.captchaImageURL
-                        let hasCaptcha = captchaURL != nil && !captchaURL!.isEmpty
-
-                        // Debug: log every stats poll when captcha state is relevant
-                        if self.captchaPending || hasCaptcha {
-                            self.debugLog("stats: hasCaptcha=\(hasCaptcha) pending=\(self.captchaPending) conns=\(newStats.activeConns)")
-                        }
-
-                        if hasCaptcha {
-                            if !self.captchaPending {
-                                // Only show captcha UI if there are NO active connections.
-                                // If connections are alive, traffic flows and the Go-side
-                                // probe goroutine will handle captcha retry automatically.
-                                // Showing captcha sheet with active connections causes
-                                // annoying empty-sheet loops (VK returns stale URLs).
-                                if newStats.activeConns > 0 {
-                                    self.debugLog("captcha DETECTED but activeConns=\(newStats.activeConns), ignoring (connections alive)")
-                                } else {
-                                    self.captchaPending = true
-                                    self.captchaImageURL = captchaURL
-                                    self.captchaSID = newStats.captchaSID
-                                    self.lastCaptchaShowTime = Date()
-                                    // Ask the extension for a fresh URL just in case
-                                    // this stats URL is stale (e.g., app spent time in
-                                    // background between Go publishing the URL and us
-                                    // rendering the WebView). Does not block.
-                                    self.refreshCaptchaURL()
-                                    self.debugLog("captcha DETECTED, activeConns=0, refreshed URL")
-                                    // DIAGNOSTIC: try URLSession to the same URL the
-                                    // WebView is about to load. If URLSession works
-                                    // while WebView reports "offline", the issue is
-                                    // specific to WKWebView's Web Content Process,
-                                    // not main-app network access.
-                                    if let urlStr = captchaURL {
-                                        self.runCaptchaURLSessionDiagnostic(urlString: urlStr)
-                                    }
-                                }
-                            } else if self.captchaImageURL != captchaURL {
-                                // URL changed (e.g., periodic probe got a fresh captcha URL)
-                                self.captchaImageURL = captchaURL
-                                self.captchaSID = newStats.captchaSID
-                                self.debugLog("captcha URL CHANGED")
-                            }
-                        } else if self.captchaPending && newStats.activeConns > 0 {
-                            // Captcha URL is empty AND we have active connections.
-                            // This is the reliable signal that captcha was resolved
-                            // and the proxy reconnected successfully. In full-tunnel
-                            // mode there are no deferred routes to restore — tunnel
-                            // settings were applied once in the extension's
-                            // setTunnelNetworkSettings call after bootstrap-ready.
-                            self.debugLog("captcha RESOLVED — activeConns=\(newStats.activeConns)")
-                            self.captchaPending = false
-                            self.captchaImageURL = nil
-                            self.captchaSID = nil
-                            self.lastCaptchaShowTime = nil
-                            // If the auto-refresh timer is still ticking (e.g. a
-                            // token was captured while overlay was visible),
-                            // tear it down explicitly so it can't fire after
-                            // the sheet has dismissed.
-                            if self.captchaAutoRefreshTimer != nil {
-                                self.debugLog("captcha auto-refresh: captcha RESOLVED, stopping timer")
-                                self.stopCaptchaAutoRefresh()
-                            }
-                        }
-                    }
+                    // A reply on the real channel outranks the mirror: from
+                    // here the counters are fresh, not up to two seconds old.
+                    self.statsFromMirror = false
+                    self.statsChannelRefused = false
+                    _ = self.applyStatsData(data)
                 }
             }
         } catch {
@@ -2950,7 +3046,22 @@ class TunnelManager: ObservableObject {
             // — true during startup, but it also hid a permanent IPC denial for
             // the entire session. Record it; the UI shows "—" rather than a
             // fabricated 0.
-            noteStatsChannelDown("sendProviderMessage failed: \(error.localizedDescription)")
+            //
+            // A throw is the OS refusing the channel, so the mirror may answer
+            // immediately: the next poll reads it without waiting out the four
+            // silent polls the late-reply case needs.
+            statsChannelRefused = true
+            // …but a refusal is not worth a banner when the mirror is already
+            // painting live counters: the banner says "nothing to show", and
+            // tripping it here would light it up every two seconds on a
+            // permanently refused channel. The reason still goes to the log
+            // once, through the same de-duplicating path.
+            if !statsFromMirror {
+                noteStatsChannelDown("sendProviderMessage failed: \(error.localizedDescription)")
+            } else if statsChannelLoggedReason != "после первого отказа канал расширения так и не ответил" {
+                statsChannelLoggedReason = "после первого отказа канал расширения так и не ответил"
+                debugLog("stats: канал расширения отказал (\(error.localizedDescription)) — зеркало в App Group продолжает питать счётчики")
+            }
         }
 
         // Measure internet RTT every 5th poll (~10 sec) to avoid flooding

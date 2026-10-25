@@ -4866,6 +4866,116 @@ do {
     let project = try? String(contentsOfFile: "VKTurnProxy/project.yml", encoding: .utf8)
     check(project?.contains("- path: VKTurnProxy/AppGroup.swift") == true,
           "the PacketTunnel target compiles AppGroup.swift — without it the extension does not build, and with it the two processes resolve the SAME group")
+    // …and the same trap for the OTHER cross-process file: the mirror is
+    // written by the extension and read by the app, and the extension lists
+    // its sources one by one.
+    check(project?.contains("- path: VKTurnProxy/StatsMirror.swift") == true,
+          "the PacketTunnel target compiles StatsMirror.swift — the writer lives in the extension, and a forgotten file leaves the app reading a key nothing ever writes")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+print("StatsMirror: the counters survive a REFUSED provider channel")
+
+// 🚨 THE COUNTERS SURVIVE A REFUSED PROVIDER CHANNEL — VIA THE APP GROUP.
+//
+//     On a build re-signed by Sideloadly / eSign / Feather, iOS refuses
+//     `sendProviderMessage` outright ("process N is not entitled to establish
+//     IPC with plugins of type com.vkturnproxy.app"). The tunnel is fine; every
+//     counter reads "—" behind an orange banner, which is exactly what a broken
+//     VPN looks like (GitHub #7/#8). The App Group is the one channel such a
+//     build still has, so the extension parks the same JSON there on its own
+//     clock and the app falls back to it.
+//
+//     ⚖️ RUN, NOT SCANNED. The encode/decode pair and the age rule are the whole
+//     contract between the two processes, and a text scan cannot see that a
+//     snapshot written by one half decodes in the other.
+do {
+    // Round trip: what the extension writes is what the app reads back.
+    let json = "{\"tx_bytes\":1,\"rx_bytes\":2}"
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("swiftcheck-statsmirror-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    StatsMirror.clear(from: dir)
+    StatsMirror.write(json: json, into: dir)
+    check(StatsMirror.read(from: dir) == json,
+          "a snapshot written by the extension's half reads back VERBATIM in the app's half — the payload is the extension's own stats JSON, not a re-encoding of it")
+
+    // 🚨 THE AGE RULE IS THE POINT OF THE STAMP. A mirror left by a session that
+    //    ended must read as "nothing" rather than painting old numbers over a
+    //    screen that has nothing to do with them.
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    StatsMirror.write(json: json, into: dir, now: t0)
+    check(StatsMirror.read(from: dir, now: t0.addingTimeInterval(9)) == json,
+          "a nine-second-old snapshot is still a measurement")
+    check(StatsMirror.read(from: dir, now: t0.addingTimeInterval(11)) == nil,
+          "🚨 an eleven-second-old snapshot is NOT — otherwise a tunnel that died minutes ago keeps captioning the screen")
+    check(StatsMirror.read(from: dir, now: t0.addingTimeInterval(-5)) == nil,
+          "🚨 a stamp in the FUTURE is a clock change, not an infinitely fresh snapshot")
+    StatsMirror.clear(from: dir)
+    check(StatsMirror.read(from: dir, now: t0) == nil,
+          "clear() drops the snapshot — connect → disconnect → connect must not inherit the previous session's numbers")
+    // …and a build with no usable App Group is silent, not a crash.
+    StatsMirror.write(json: json, into: nil)
+    StatsMirror.clear(from: nil)
+    check(StatsMirror.read(from: nil) == nil,
+          "no App Group means no mirror, and neither half traps")
+    // 🚨 ON DISK, NOT IN A SUITE. A mirror written every two seconds and read by
+    //    the OTHER process cannot go through cfprefsd: its flush is on its own
+    //    schedule, so the app would read the previous snapshot or nothing at all.
+    let mirrorSource = codeWithoutComments("VKTurnProxy/VKTurnProxy/StatsMirror.swift")
+    check(!mirrorSource.contains("UserDefaults"),
+          "🚨 the snapshot is a FILE in the shared container — a suite goes through cfprefsd, whose flush the two-second writer outruns")
+    check(mirrorSource.contains("options: .atomic"),
+          "🚨 and the write is atomic: a reader polling on its own clock must never decode half a snapshot and report \"no mirror\"")
+
+    let provider = codeWithoutComments("VKTurnProxy/PacketTunnel/PacketTunnelProvider.swift")
+    check(provider.contains("StatsMirror.write(json: json, into: AppGroup.containerURL)"),
+          "the extension writes the mirror through the SAME resolver as everything else — a literal container would strand it on exactly the build that needs it")
+    check(provider.contains("guard let live = self.backend, live == backend, !self.stopRequested else { return }"),
+          "🚨 the mirror's timer re-reads the backend under the lock and refuses a handle stopTunnel already took — a stopped handle answers \"\", which must not be recorded as a genuine all-zero measurement")
+    check(provider.contains("json != \"{}\""),
+          "🚨 and `{}` is refused too: that is what wgGetStats answers for a handle it no longer knows, so writing it would paint an all-zero panel over a live screen")
+    check(provider.contains("startStatsMirror(backend)") && provider.contains("stopStatsMirror()"),
+          "the mirror starts with the tunnel and stops with it")
+    // 🚨 The mirror is a THIRD timer, and the file's rule is that a timer is
+    //    installed through swapWatchdog and resumed right after. The resume is
+    //    `mirror.resume()` — a third `timer.resume()` would break the count pin
+    //    above, which is what that pin is for.
+    check(provider.components(separatedBy: "swapWatchdog(\\._statsMirrorTimer, ").count - 1 == 2,
+          "🚨 the mirror timer is reached ONLY as swapWatchdog's key path — install and clear")
+    if let s = provider.range(of: "private func startStatsMirror(") {
+        let body = String(provider[s.upperBound...].prefix(900))
+        check(inOrder(body, ["swapWatchdog(\\._statsMirrorTimer, mirror)", "mirror.resume()"]),
+              "🚨 the mirror is INSTALLED before it is resumed — resumed first, a stop between the two misses it")
+    } else {
+        check(false, "could not find startStatsMirror in the provider")
+    }
+
+    let tm = codeWithoutComments("VKTurnProxy/VKTurnProxy/TunnelManager.swift")
+    check(tm.contains("StatsMirror.read(from: AppGroup.containerURL)"),
+          "the app reads the mirror through the same resolver")
+    // 🚨 ONE APPLY PATH. A second decoder would let a mirrored payload behave
+    //    differently from a channel reply — and the builds this exists for are
+    //    the ones nobody can debug by hand.
+    check(tm.components(separatedBy: "JSONDecoder().decode(TunnelStats.self, from: data)").count - 1 == 1,
+          "🚨 exactly ONE place decodes a stats payload — the mirror and the channel share it")
+    check(tm.components(separatedBy: "applyStatsData(").count - 1 == 3,
+          "the one decoder is called from both paths (mirror + channel) and declared once")
+    // 🚨 AND IT WAITS FOR THE CHANNEL TO LOOK DEAD. Applying the mirror while a
+    //    reply is also in flight feeds the decoder twice per poll, and the
+    //    second call computes a rate from a delta measured over milliseconds —
+    //    a spike in the TX/RX boxes for no reason at all.
+    check(tm.contains("guard missedStatsPolls >= 4 || statsFromMirror || statsChannelRefused else { return false }"),
+          "🚨 the mirror is only consulted once the channel has missed four polls (or has thrown outright, which is a refusal rather than latency) — one poll before the banner's five")
+    // 🚨 AND IT DOES NOT WRESTLE THE BANNER. A channel that is refused for ever
+    //    plus a mirror that answers every poll would toggle the banner every two
+    //    seconds — a view-tree rebuild inside a NavigationView, which in this app
+    //    has a history of popping pushed screens.
+    check(tm.contains("if status == .connected && !statsFromMirror {"),
+          "🚨 the watchdog that raises the banner stands down while the mirror is answering — the banner says \"nothing to show\", and something is being shown")
+    check(tm.contains("self.statsFromMirror = false"),
+          "a reply on the real channel outranks the mirror again")
 }
 
 print("")

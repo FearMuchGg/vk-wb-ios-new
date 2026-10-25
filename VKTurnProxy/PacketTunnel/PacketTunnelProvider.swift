@@ -79,6 +79,20 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var _pathMonitor: NWPathMonitor?
     private let pathMonitorQueue = DispatchQueue(label: "com.vkturnproxy.tunnel.pathmonitor")
 
+    // The stats mirror — the panel of counters as the APP can find it even when
+    // `sendProviderMessage` is refused. On a build re-signed by a third party
+    // (Sideloadly / eSign / Feather) iOS denies the NE provider channel
+    // outright, and every counter then sits at "—" behind a banner while the
+    // tunnel itself is perfectly up (GitHub #7/#8). The App Group is the one
+    // channel such a build still has, so the same JSON `get_stats` would have
+    // answered with is left there on a timer, and the app falls back to it.
+    //
+    // 🚨 Swapped under backendLock like the watchdog slots, for the same reason
+    // (stopTunnel and failStart may both stop it from different threads), and
+    // reached ONLY through swapWatchdog — so it is not a third timer.resume()
+    // site: the local is called `mirror`, and the install is swapWatchdog's.
+    private var _statsMirrorTimer: DispatchSourceTimer?
+
     /// Installs `monitor` in the slot (nil clears it) and cancels whatever the
     /// slot held — unless the stop has run, in which case the incoming monitor
     /// is cancelled and the slot stays empty. swapWatchdog's shape.
@@ -331,6 +345,49 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         swapWatchdog(\._csqttWatchdog, nil)
     }
 
+    // Keeps a fresh copy of the counters in the App Group while the tunnel is
+    // up, for the app to read when its own channel to this process is refused.
+    //
+    // 🚨 WHY A TIMER AND NOT THE MESSAGE HANDLER. Writing on `get_stats` would
+    // only ever run for an app whose channel WORKS — the very case that does
+    // not need the mirror. The refused case sends nothing at all, so the copy
+    // has to be produced by this side, on its own clock, whether or not anyone
+    // asks. Two seconds matches the app's poll, so a fallback read is at most
+    // one poll stale.
+    //
+    // 🚨 The timer is a DIFFERENT local name from the two watchdogs on purpose:
+    // `timer.resume()` is pinned at exactly two call sites in this file (the
+    // watchdogs' install-then-resume rule), and this one must not read as a
+    // third. It is installed through the same swapWatchdog, so a stop that
+    // lands before the install still refuses it.
+    private func startStatsMirror(_ backend: TunnelBackend) {
+        let mirror = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        mirror.schedule(deadline: .now() + 2, repeating: 2)
+        mirror.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            // Read through the locked property: stopTunnel may have taken this
+            // backend out from under the timer, and a stopped handle answers ""
+            // (the Go side treats a deleted handle as a no-op) — which the
+            // mirror must not record as a genuine all-zero measurement.
+            guard let live = self.backend, live == backend, !self.stopRequested else { return }
+            // `{}` is what the Go side answers a handle it no longer knows
+            // (wgGetStats: !ok → "{}"), and it decodes to nothing the app can
+            // use — so it is not a measurement and is not written.
+            guard let json = live.stats(), !json.isEmpty, json != "{}" else { return }
+            StatsMirror.write(json: json, into: AppGroup.containerURL)
+        }
+        swapWatchdog(\._statsMirrorTimer, mirror)
+        mirror.resume()
+    }
+
+    /// Stops the mirror and drops the snapshot: a dead session's numbers must
+    /// never caption the next screen. The clear is unconditional — the app may
+    /// be reading the mirror from a session that is already gone.
+    private func stopStatsMirror() {
+        swapWatchdog(\._statsMirrorTimer, nil)
+        StatsMirror.clear(from: AppGroup.containerURL)
+    }
+
     /// A csqtt stop reason as iOS carries it to the app: an NSError with the
     /// text IN userInfo, exactly like the cookie watchdog's. A Swift error's
     /// `errorDescription` is computed on access and does not cross the
@@ -382,6 +439,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         stopAuthErrorWatchdog()
         stopPathMonitoring()
+        // A failed start leaves no tunnel behind, so it must leave no counters
+        // behind either: the mirror is dropped here for the same reason the
+        // path monitor is — the app reads it without knowing which start it
+        // came from.
+        stopStatsMirror()
         backend.turnOff()
         clearBackend(backend)
         completionHandler(stopped ? Self.stoppedDuringStartError() : error)
@@ -802,6 +864,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     if isCSQTT {
                         self.startCsqttWatchdog(backend)
                     }
+                    // From here the counters exist and keep changing, so the
+                    // App Group copy starts with them — before the completion,
+                    // so the app's very first post-connect poll already has a
+                    // fallback to read if its channel is refused.
+                    self.startStatsMirror(backend)
                     completionHandler(nil)
 
                     // Hand the machine the mode the tunnel actually came up in.
@@ -985,6 +1052,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         stopPathMonitoring()
         stopAuthErrorWatchdog()
         stopCsqttWatchdog()
+        stopStatsMirror()
 
         // Safety net: ensure completionHandler is called exactly once
         // within 3 seconds even if wgTurnOff hangs. Without this, iOS

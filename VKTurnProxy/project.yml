@@ -170,6 +170,12 @@ targets:
       # sink: providerConfiguration carries whatever ended up in UserDefaults,
       # and an imported backup is not a trusted source.
       - path: VKTurnProxy/TunnelMTU.swift
+      # StatsMirror.swift — the counter snapshot the extension leaves in the
+      # App Group for builds whose provider channel is refused (re-signed
+      # IPA). Both halves of the pair are here: the WRITER runs in this
+      # process, the READER in the app, and one file keeps the key and the
+      # payload shape from drifting apart across the process boundary.
+      - path: VKTurnProxy/StatsMirror.swift
     info:
       path: PacketTunnel/Info.plist
       properties:
