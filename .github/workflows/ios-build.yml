@@ -137,6 +137,16 @@ jobs:
           # Frameworks/ (it links statically; App Store rejects embedded
           # static archives — and an unembedded one bloats the ipa).
           test -d "$APP/PlugIns/PacketTunnel.appex" || { echo "PacketTunnel.appex missing" >&2; exit 1; }
+          # Read the build number HERE, while $APP still resolves from this
+          # directory: the packaging below cds into build/ and the relative
+          # path would silently point at nothing. The number is what the app
+          # prints in its own log ("startTunnel called (build N)"), so a
+          # downloaded ipa can be matched against a field log without
+          # unpacking it first.
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
+          echo "CFBundleVersion: $VERSION"
+          echo "project.yml says: $(awk '/^ *CURRENT_PROJECT_VERSION:/ {print $2; exit}' project.yml)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           mkdir -p build/Payload
           rm -rf build/Payload/VKTurnProxy.app
           cp -R "$APP" build/Payload/
@@ -146,13 +156,6 @@ jobs:
           zip -qry VKTurnProxy-unsigned.ipa Payload
           shasum -a 256 VKTurnProxy-unsigned.ipa
           ls -l VKTurnProxy-unsigned.ipa
-
-          # The build number is what the app prints in its own log
-          # ("startTunnel called (build N)"), so a downloaded ipa can be matched
-          # against a field log without unpacking it first.
-          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
-          echo "CFBundleVersion: $VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Verify the WB relay fix is in the binary
         # Field failure, 2026-10-28: 176.101.92.168 granted the Allocate on a
