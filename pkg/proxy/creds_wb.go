@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -222,6 +223,141 @@ func AuthFatalError() string {
 	return CookieAuthFatalError()
 }
 
+// wbRelayingRelays are WB's TURN relays MEASURED to carry traffic OUTWARD:
+// the relay answers the Allocate AND accepts the CreatePermission toward an
+// arbitrary external peer. 176.101.92.167:3478 (the address WB puts in
+// rtcConfig.iceServers) is the one verified end to end — from a phone with the
+// TURN override 176.101.92.167:3478 all 30 connections came up (README.md:69-72)
+// and it is the only relay the integration notes allow ("For now, .167 only",
+// INTEGRATION.md:58). The field log of 2026-10-28 18:45 shows the other
+// addresses WB hands out in the same answer: 176.101.92.168:3478 grants the
+// Allocate on the SAME credential and then answers 403 to CreatePermission, so
+// the tunnel never carries a packet through it.
+var wbRelayingRelays = []string{"176.101.92.167:3478"}
+
+// wbPreferredHost reports whether addr belongs to a relay measured to relay
+// outward. The comparison is on the host: WB's relay family uses 3478 either
+// way, and an address that arrives as "176.101.92.167" must still match.
+func wbPreferredHost(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	for _, p := range wbRelayingRelays {
+		ph, _, perr := net.SplitHostPort(p)
+		if perr != nil {
+			ph = p
+		}
+		if host == ph {
+			return true
+		}
+	}
+	return false
+}
+
+// orderRelayingFirst stably partitions a relay list: relays measured to relay
+// outward first, everything else after them in the order it arrived. It never
+// drops or invents an address, so a credential offered by WB is always tried
+// in full — the order only decides which one gets the FIRST attempt.
+func orderRelayingFirst(addrs []string) []string {
+	out := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		if wbPreferredHost(a) {
+			out = append(out, a)
+		}
+	}
+	for _, a := range addrs {
+		if !wbPreferredHost(a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// wbAddresses is the relay list of a WB mint: every turn: address the answer
+// named, deduplicated, with the mint's own Address in front. WB returns its
+// relays as ONE iceServer carrying several URLs, so a credential that is
+// refused by ONE of them (403 on CreatePermission — the relay knows the
+// identity but will not carry it to the tunnel's peer) is still good on the
+// others; collapsing the answer to a single address, as this path used to,
+// turned such a refusal into "the credential is dead" and the pool threw the
+// whole set away (2026-10-28). A relay measured to relay outward leads the
+// list; the rest keep WB's own order.
+func wbAddresses(c *wbcreds.Creds) []string {
+	out := make([]string, 0, len(c.Addresses)+1)
+	seen := make(map[string]bool, len(c.Addresses)+1)
+	add := func(a string) {
+		if a == "" || seen[a] {
+			return
+		}
+		seen[a] = true
+		out = append(out, a)
+	}
+	add(c.Address)
+	for _, a := range c.Addresses {
+		add(a)
+	}
+	if len(out) == 0 {
+		// No address at all: report it as empty so the caller's
+		// "incomplete TURN credentials" check still fires.
+		return nil
+	}
+	return orderRelayingFirst(out)
+}
+
+// WBSeedAddresses builds the relay list for a credential the extension did NOT
+// mint itself but received pre-fetched from the main app (seeded_turn): the
+// seed's own address, then any extra address the app sent, then WB's relaying
+// relay family as a LAST-RESORT candidate — deduplicated, relaying relays
+// first.
+//
+// The appended fallback is what makes the pre-bootstrap path recover: the app
+// hands over ONE address (its cache stores a single `address` and the
+// probe result carries one), so a credential whose only address refuses the
+// permission had nothing else to try — the pool re-dialled the same address
+// until the tunnel gave up (field log 2026-10-28: slot 0 kept taking
+// 176.101.92.168:3478 and restarting from 2s to 30s). With the fallback the
+// same seat moves on to a relay known to relay outward. Appended, not
+// prepended: an address WB itself named is tried first, and the known relay is
+// the second candidate rather than a replacement.
+func WBSeedAddresses(address string, extra []string) []string {
+	in := make([]string, 0, len(extra)+len(wbRelayingRelays)+1)
+	if address != "" {
+		in = append(in, address)
+	}
+	for _, a := range extra {
+		if a != "" {
+			in = append(in, a)
+		}
+	}
+	in = append(in, wbRelayingRelays...)
+	return orderRelayingFirst(dedupeAddrs(in))
+}
+
+// expandWBSeed widens a seeded credential's relay list where the seed arrives
+// on the wire rather than being built by the pool: EVERY entry point that takes
+// a seed from the app calls it (proxy.NewProxy for the legacy/DTLS/WRAP/
+// WRAP-S/WRAP-A/direct pool, NewCredPool for the csqtt one), so one rule covers
+// every transport. A no-op outside WB mode — mixing WB's relays into a VK
+// credential would only produce 401s — and a no-op when the seed already names
+// more than one relay.
+func expandWBSeed(creds *TURNCreds) {
+	if creds == nil || creds.Address == "" || !wbAuthEnabled.Load() {
+		return
+	}
+	if len(creds.Addresses) <= 1 {
+		one := creds.Address
+		creds.Addresses = WBSeedAddresses(creds.Address, creds.Addresses)
+		if len(creds.Addresses) > 1 {
+			log.Printf("wb: the seeded credential names ONE relay (%s) — WB's relaying relay family is added, so a refusal has somewhere to move: %v",
+				one, creds.Addresses)
+		}
+	}
+	if len(creds.Addresses) > 0 {
+		creds.Address = creds.Addresses[0]
+	}
+}
+
 // wbCredForSlot is the pool's WB fetch: ONE cached cred set for the whole
 // pool. The mutex is held across the whole body — the cold start's
 // concurrent fetches serialize here (single-flight) and the losers take
@@ -259,14 +395,15 @@ func wbCredForSlot(ctx context.Context, slot int) (*TURNCreds, error) {
 		}
 		return nil, fmt.Errorf("wb fetch: %w", err)
 	}
-	if creds.Username == "" || creds.Password == "" || creds.Address == "" {
+	addrs := wbAddresses(creds)
+	if creds.Username == "" || creds.Password == "" || len(addrs) == 0 {
 		return nil, errors.New("wb api: incomplete TURN credentials (no username/password/turn address)")
 	}
 	tc := &TURNCreds{
 		Username:  creds.Username,
 		Password:  creds.Password,
-		Address:   creds.Address,
-		Addresses: []string{creds.Address},
+		Address:   addrs[0],
+		Addresses: addrs,
 	}
 	if creds.Expires.IsZero() {
 		// No parseable expiry in the username: the cache cannot reason
@@ -279,7 +416,7 @@ func wbCredForSlot(ctx context.Context, slot int) (*TURNCreds, error) {
 	wbCached = tc
 	wbCachedExp = creds.Expires
 	clearWBAuthFatal()
-	log.Printf("wb: minted TURN creds (address=%s, expires=%s)", creds.Address, creds.Expires.Format(time.RFC3339))
+	log.Printf("wb: minted TURN creds (addresses=%s, expires=%s)", strings.Join(addrs, ", "), creds.Expires.Format(time.RFC3339))
 	return tc, nil
 }
 
@@ -306,13 +443,14 @@ func WBProbeCreds(sessionJSON, callee string) (*TURNCreds, error) {
 		}
 		return nil, err
 	}
-	if creds.Username == "" || creds.Password == "" || creds.Address == "" {
+	addrs := wbAddresses(creds)
+	if creds.Username == "" || creds.Password == "" || len(addrs) == 0 {
 		return nil, errors.New("wb api: incomplete TURN credentials (no username/password/turn address)")
 	}
 	return &TURNCreds{
 		Username:  creds.Username,
 		Password:  creds.Password,
-		Address:   creds.Address,
-		Addresses: []string{creds.Address},
+		Address:   addrs[0],
+		Addresses: addrs,
 	}, nil
 }

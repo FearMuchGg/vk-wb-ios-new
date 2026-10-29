@@ -51,10 +51,22 @@ type Session struct {
 // Creds is one TURN credential set.
 type Creds struct {
 	URLs     []string  `json:"urls"`     // e.g. turn:176.101.92.167:3478?transport=udp
-	Address  string    `json:"address"`  // host:port of the first turn: URL
+	Address  string    `json:"address"`  // host:port of the FIRST turn: URL (the pool's fallback when Addresses is empty)
 	Username string    `json:"username"` // "<unix_expiry>:<userId>"
 	Password string    `json:"password"`
 	Expires  time.Time `json:"expires"`
+
+	// Addresses is EVERY turn: URL of the answer, deduplicated, in the
+	// answer's order — one credential authenticates on all of them (WB
+	// hands the relays out as one iceServer set, exactly as VK does).
+	// The pool dials them one after another: a relay that answers the
+	// Allocate but refuses the permission toward the tunnel's server is
+	// skipped for THIS credential, and the next address is tried with the
+	// same username/password (2026-10-28: WB's .168 allocated fine and
+	// answered 403 to CreatePermission; keeping only the first address made
+	// that look like a dead credential, so every slot was invalidated and
+	// the next mint named .168 again).
+	Addresses []string `json:"addresses,omitempty"`
 }
 
 type Client struct {
@@ -252,11 +264,24 @@ func (c *Client) Fetch(ctx context.Context, calleeID string) (*Creds, error) {
 			continue
 		}
 		cr := &Creds{URLs: s.URLs, Username: s.Username, Password: s.Credential}
+		// EVERY turn: URL, not just the first: one username authenticates
+		// on all of them, and a relay that answers the Allocate but refuses
+		// the permission is only skippable if the pool knows the others.
+		// query (`?transport=udp`) is stripped; order kept, dups dropped.
+		seen := make(map[string]bool, len(s.URLs))
 		for _, u := range s.URLs {
-			if strings.HasPrefix(u, "turn:") {
-				cr.Address = strings.SplitN(strings.TrimPrefix(u, "turn:"), "?", 2)[0]
-				break
+			if !strings.HasPrefix(u, "turn:") {
+				continue
 			}
+			a := strings.SplitN(strings.TrimPrefix(u, "turn:"), "?", 2)[0]
+			if a == "" || seen[a] {
+				continue
+			}
+			seen[a] = true
+			cr.Addresses = append(cr.Addresses, a)
+		}
+		if len(cr.Addresses) > 0 {
+			cr.Address = cr.Addresses[0]
 		}
 		if i := strings.IndexByte(s.Username, ':'); i > 0 {
 			if ts, err := strconv.ParseInt(s.Username[:i], 10, 64); err == nil {

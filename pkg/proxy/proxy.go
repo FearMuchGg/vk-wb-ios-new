@@ -665,6 +665,12 @@ func NewProxy(cfg Config) *Proxy {
 		// the app chose); the TURN override applies to it as to every
 		// credential when it is handed out (credpool_relay.go) — since
 		// 2026-10-19 the setting DOES reach a cached credential.
+		//
+		// In WB mode the seed can name ONE relay while WB's answer names a
+		// family (only some members relay outward): widen it here, before it
+		// is placed, so a 403 at the permission has a second candidate to move
+		// to (no-op in VK/cookie mode).
+		expandWBSeed(cfg.SeededTURN)
 		turnHost, _, err := net.SplitHostPort(cfg.SeededTURN.Address)
 		if err == nil {
 			p.credPool.seedSlot(0, cfg.SeededTURN.Address, cfg.SeededTURN)
@@ -2406,6 +2412,26 @@ func (p *Proxy) relayUnanswered(connIdx, slot int, creds *TURNCreds, turnAddr st
 	return err
 }
 
+// relayRefusedPermission is the permission stage's way out: the relay GRANTED
+// the Allocate on this credential and then answered 403 to the permission
+// toward the peer. The credential is good — the relay will not carry it to
+// this peer, so the RELAY is marked unreachable and kept out of the slot's
+// candidates while the credential stays in the pool (relayhealth.go,
+// credpool_relay.go). WB hands out a relay family and only some of its members
+// relay outward, so the next attempt must be free to take another address with
+// the SAME username/password instead of re-dialling this one (2026-10-28).
+// Any other error — including the 400/437 a stale 5-tuple gets — passes
+// through untouched. The error itself is returned as it came: the caller owns
+// the wording of its stage.
+func (p *Proxy) relayRefusedPermission(connIdx, slot int, creds *TURNCreds, turnAddr string, attempt time.Time, err error) error {
+	if isPermissionRefusal(err) {
+		p.credPool.noteRelayRefusedPermission(connIdx, slot, creds, turnAddr, attempt)
+		log.Printf("proxy: [conn %d] relay %s refused the permission toward the peer (403) — the relay is marked, slot %d keeps its credential",
+			connIdx, turnAddr, slot)
+	}
+	return err
+}
+
 // relayAllocatedAt: the relay at turnAddr accepted the credential — the pool's
 // quota mark and the relay health's evidence, and the host the app's next
 // connect names as serverAddress (TURNServerIP).
@@ -3731,6 +3757,13 @@ func (p *Proxy) runTURN(ctx context.Context, turnAddr string, creds *TURNCreds, 
 				out = wireBuf[:wn]
 			}
 			if _, err = relayConn.WriteTo(out, p.peer); err != nil {
+				// pion asks for the permission on the FIRST packet to the peer
+				// (its WriteTo), so a relay that took the allocation and
+				// answers 403 to that permission surfaces HERE — on every
+				// transport that rides this leg: DTLS, WRAP, WRAP-S, WRAP-A
+				// and direct. The relay is marked, the credential is not
+				// thrown away (relayRefusedPermission).
+				_ = p.relayRefusedPermission(connIdx, slotIdx, creds, turnAddr, attempt, err)
 				if ctx.Err() == nil {
 					log.Printf("proxy: [conn %d] runTURN conn2→relay: WriteTo error: %v (ctx=%v)", connIdx, err, ctx.Err())
 				}
@@ -4784,12 +4817,56 @@ func sanitizeLog(s string) string { return strings.ReplaceAll(s, "\x00", "") }
 // We string-match the numeric codes because pion does not export typed
 // error wrappers we could errors.As against — the Allocate error is
 // constructed via fmt.Errorf with the integer formatted into the message.
+//
+// 🚫 A 403 from the PERMISSION stage is not this: see permissionStageFailure.
+// The Allocate on that very relay was ACCEPTED — the credential authenticated —
+// and the 403 is the relay saying it will not carry it to THIS peer (WB mode in
+// the field, 2026-10-28: `turn create permission: CreatePermission error
+// response (error 403: )` right behind a granted Allocate; reading it as a dead
+// credential threw the cred away on every retry, the mint returned the same
+// relay, and the tunnel never came up). A 401 there is still the credential.
 func isAuthError(err error) bool {
 	if err == nil {
 		return false
 	}
 	s := err.Error()
-	return strings.Contains(s, "error 401:") || strings.Contains(s, "error 403:")
+	if strings.Contains(s, "error 401:") {
+		return true
+	}
+	if permissionStageFailure(err) {
+		return false
+	}
+	return strings.Contains(s, "error 403:")
+}
+
+// permissionStageFailure reports whether err came from CreatePermission or a
+// channel bind — the relay's answer about the PEER — rather than from the
+// Allocate, which is where the relay validates the credential. Both spellings
+// are matched: pion's own text ("CreatePermission error response") and this
+// tree's wrapper ("turn create permission: %w", csqtt/turn.go and
+// setupSRTPSession).
+func permissionStageFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	for _, site := range []string{"createpermission", "create permission", "channelbind", "bind channel"} {
+		if strings.Contains(s, site) {
+			return true
+		}
+	}
+	return false
+}
+
+// isPermissionRefusal reports the permission stage's 403: the relay answered,
+// and its answer is about the peer, not the credential. The pool marks the
+// RELAY (noteRelayRefusedPermission) and keeps the credential, so the next
+// attempt dials the credential's next address with the same username/password.
+func isPermissionRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	return permissionStageFailure(err) && strings.Contains(err.Error(), "error 403:")
 }
 
 // isQuotaError returns true if err is a 486 Allocation Quota Reached
@@ -5728,6 +5805,10 @@ func (p *Proxy) setupSRTPSession(ctx context.Context, turnAddr string, creds *TU
 	}
 	if err := tc.CreatePermission(p.peer); err != nil {
 		abortSetup()
+		// The SRTP path asks for the permission explicitly (the pion ladder on
+		// the first packet covers the others) — same attribution either way:
+		// a 403 here marks the relay, never the credential.
+		_ = p.relayRefusedPermission(connIdx, credSlot, creds, turnAddr, attempt, err)
 		return nil, fmt.Errorf("turn create permission: %w", err)
 	}
 	log.Printf("proxy: [conn %d] TURN relay allocated: %s (RTT %dms, local=%s)",

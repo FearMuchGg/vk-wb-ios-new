@@ -19,6 +19,9 @@
 #   5. xcodebuild -target VKTurnProxy (legacy -target form: the project has
 #      no committed shared schemes) with signing disabled.
 #   6. Payload/VKTurnProxy.app → zip → VKTurnProxy-unsigned.ipa → artifact.
+#   7. A blocking check that the .ipa really carries the WB relay fix (the
+#      permission-403 recovery, 2026-10-28) — the field bug it fixes was
+#      invisible from the outside: the tunnel just never came up.
 name: ios-build
 
 on:
@@ -119,6 +122,7 @@ jobs:
             build
 
       - name: Package unsigned IPA
+        id: package
         working-directory: VKTurnProxy
         run: |
           set -euo pipefail
@@ -143,10 +147,53 @@ jobs:
           shasum -a 256 VKTurnProxy-unsigned.ipa
           ls -l VKTurnProxy-unsigned.ipa
 
+          # The build number is what the app prints in its own log
+          # ("startTunnel called (build N)"), so a downloaded ipa can be matched
+          # against a field log without unpacking it first.
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
+          echo "CFBundleVersion: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the WB relay fix is in the binary
+        # Field failure, 2026-10-28: 176.101.92.168 granted the Allocate on a
+        # perfectly good WB credential and then answered 403 to the
+        # CreatePermission toward the tunnel's peer. The pool read that 403 as a
+        # dead credential, invalidated the slot, minted again (a REAL missed
+        # call), and got the same relay back — a 2→30 s loop with no tunnel. The
+        # fix keeps the credential, marks the relay and moves to its next
+        # address, and it is honestly easy to lose in a rebase: the strings
+        # below ARE the fix's log lines, so refuse to publish an ipa without
+        # them instead of shipping one that silently never connects.
+        working-directory: VKTurnProxy
+        run: |
+          set -euo pipefail
+          APP="build/sym/Release-iphoneos/VKTurnProxy.app"
+          MARKERS=(
+            "refused the permission toward the peer"
+            "the seeded credential names ONE relay"
+            "WB seed carries"
+          )
+          # Both Mach-O images carry the Go runtime (the app probes WB creds
+          # itself, the extension runs the tunnel), so both must have the fix.
+          for BIN in "$APP/VKTurnProxy" "$APP/PlugIns/PacketTunnel.appex/PacketTunnel"; do
+            if [ ! -f "$BIN" ]; then
+              echo "missing $BIN" >&2
+              exit 1
+            fi
+            for MARKER in "${MARKERS[@]}"; do
+              if ! grep -aqF "$MARKER" "$BIN"; then
+                echo "$BIN does not carry the WB relay fix (missing: \"$MARKER\")" >&2
+                exit 1
+              fi
+            done
+            echo "ok: $BIN carries the WB relay fix"
+          done
+          echo "build ${{ steps.package.outputs.version }} is fit to upload"
+
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: VKTurnProxy-unsigned-ipa
+          name: VKTurnProxy-unsigned-ipa-${{ steps.package.outputs.version }}
           path: VKTurnProxy/build/VKTurnProxy-unsigned.ipa
           if-no-files-found: error
           retention-days: 30

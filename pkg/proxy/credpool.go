@@ -112,6 +112,10 @@ func NewCredPool(ctx context.Context, cfg CredPoolConfig) *CredPool {
 	p.cp.setColdStartTarget(cfg.NumConns)
 	p.cp.setOverride(turnOverride{servers: cfg.TurnServers, host: cfg.TurnServer, port: cfg.TurnPort})
 	if cfg.SeededTURN != nil {
+		// WB hands out a relay family and the app can seed only one member of
+		// it; widen the seed before it is placed so the pool has a second
+		// candidate to take after a 403 (no-op outside WB mode).
+		expandWBSeed(cfg.SeededTURN)
 		if host, _, err := net.SplitHostPort(cfg.SeededTURN.Address); err == nil {
 			p.cp.seedSlot(0, cfg.SeededTURN.Address, cfg.SeededTURN)
 			p.relayIP.Store(host)
@@ -269,10 +273,27 @@ func (p *CredPool) NoteRelayUnanswered(connIdx, slot int, creds *TURNCreds, addr
 	p.cp.noteRelayUnanswered(connIdx, slot, creds, addr, start)
 }
 
+// NoteRelayRefusedPermission reports the relay at addr granting an Allocate on
+// creds — the credential it leased from slot — and then answering 403 at the
+// PERMISSION stage toward the peer. The relay is marked unreachable at once and
+// the credential is KEPT: the Allocate just confirmed its authentication, and
+// the 403 is about the peer. The connection's next attempt takes the
+// credential's next address (WB mode, 2026-10-28: the relay refused the
+// permission on every retry while a re-mint kept answering with the same one).
+func (p *CredPool) NoteRelayRefusedPermission(connIdx, slot int, creds *TURNCreds, addr string, start time.Time) {
+	p.cp.noteRelayRefusedPermission(connIdx, slot, creds, addr, start)
+}
+
 // IsRelayUnanswered reports an Allocate the relay never answered — a dial
 // timeout, pion's retransmissions run out, a refused connection — as opposed
 // to a STUN error response or this host's own route error.
 func IsRelayUnanswered(err error) bool { return isRelayUnanswered(err) }
+
+// IsPermissionRefusal reports the relay's 403 at the PERMISSION stage: the
+// Allocate was granted, so the credential authenticated, and the relay then
+// refused to carry it to the peer. NOT a dead credential — see
+// NoteRelayRefusedPermission and isPermissionRefusal.
+func IsPermissionRefusal(err error) bool { return isPermissionRefusal(err) }
 
 // RecordAuthError counts a 401/403 on the slot (pre-kill attribution).
 func (p *CredPool) RecordAuthError(slot int) { p.cp.recordAuthError(slot) }
@@ -286,10 +307,13 @@ func (p *CredPool) InvalidateSlot(slot int, creds *TURNCreds) { p.cp.invalidateE
 
 // IsQuotaError reports a 486 Allocation Quota Reached from the relay: the
 // credential is fine, its allocations are used up — mark the slot
-// saturated, never invalidate it. IsAuthError reports a 401/403: the
-// credential is dead. Both read pion's error text, the same way Proxy's
-// session paths classify their own allocation failures, so a second owner
-// of the pool (csqtt) answers a refusal exactly as Proxy does.
+// saturated, never invalidate it. IsAuthError reports a 401, or a 403 AT THE
+// ALLOCATE: the credential is dead. 🚫 A 403 behind a GRANTED Allocate — the
+// permission toward the peer — is neither: IsPermissionRefusal names it, and
+// NoteRelayRefusedPermission marks the relay while keeping the credential.
+// All three read pion's error text, the same way Proxy's session paths
+// classify their own allocation failures, so a second owner of the pool
+// (csqtt) answers a refusal exactly as Proxy does.
 func IsQuotaError(err error) bool { return isQuotaError(err) }
 
 // IsAuthError — see IsQuotaError.

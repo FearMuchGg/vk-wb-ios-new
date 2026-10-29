@@ -59,18 +59,28 @@ func (cp *credPool) candidatesForSlot(slot int, creds *TURNCreds) []string {
 		}
 		return (turnOverride{}).candidatesFor(creds)
 	}
-	// WB mode: the credential's own verified relay only. The user's VK
-	// relay override NEVER applies — a WB cred set authenticating on a
-	// VK relay is a guaranteed 401 — and WB issues one address per mint,
-	// so there is nothing to spread anyway (creds_wb.go).
+	// WB mode: the credential's OWN relays, all of them. The user's VK
+	// relay override NEVER applies — a WB cred set authenticating on a VK
+	// relay is a guaranteed 401 — but a WB mint can name several relays,
+	// and a relay that accepts the Allocate and then refuses the
+	// permission toward the tunnel's peer is exactly the case the pool's
+	// candidate list exists for: the connection moves to the next address
+	// with the SAME username/password instead of throwing the credential
+	// away (2026-10-28, creds_wb.go wbAddresses). Address first, then the
+	// rest in the answer's order.
 	if wbAuthEnabled.Load() {
 		if creds == nil {
 			return nil
 		}
+		out := make([]string, 0, len(creds.Addresses)+1)
 		if creds.Address != "" {
-			return []string{creds.Address}
+			out = append(out, creds.Address)
 		}
-		return dedupeAddrs(creds.Addresses)
+		out = append(out, creds.Addresses...)
+		if len(out) > 0 {
+			return dedupeAddrs(out)
+		}
+		return nil
 	}
 	return cp.override.candidatesFor(creds)
 }
@@ -165,6 +175,39 @@ func (cp *credPool) noteRelayUnanswered(connIdx, slot int, creds *TURNCreds, add
 		log.Printf("credpool: conn %d: relay %s did not answer — marked UNREACHABLE (another relay or VK answered meanwhile); the connections move to the next address", connIdx, addr)
 	default:
 		log.Printf("credpool: conn %d: relay %s did not answer — not marked (nothing else has answered since); the next attempt takes the next address", connIdx, addr)
+	}
+}
+
+// noteRelayRefusedPermission: the relay at addr granted the Allocate on slot's
+// credential and then answered 403 at the permission toward the peer. That is
+// a verdict on the RELAY for this peer — not on the credential, whose
+// authentication the Allocate just confirmed — so the address is marked
+// unreachable at once (it answered, so no evidence window applies) and the
+// credential stays in its slot. The connection's cursor moves on: the next
+// attempt dials the credential's NEXT address with the same username/password.
+//
+// 🚨 Without this the relay's 403 read as a dead credential (isAuthError), the
+// slot was invalidated, the WB mint answered with the SAME relay, and the
+// tunnel never came up — the field log of 2026-10-28, 18:45, walked 2s → 30s
+// on one address. VK's own path never showed it: a 403 at the permission there
+// is answered 400 by the relay instead (outofreach.go).
+func (cp *credPool) noteRelayRefusedPermission(connIdx, slot int, creds *TURNCreds, addr string, start time.Time) {
+	if cp == nil || addr == "" {
+		return
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	cp.cursor[connIdx]++
+	if !cp.health.refusedPermission(addr, start) {
+		log.Printf("credpool: conn %d: relay %s refused the permission toward the peer — already marked, the credential in slot %d is kept", connIdx, addr, slot)
+		return
+	}
+	rest := cp.health.alive(cp.candidatesLocked(slot))
+	switch len(rest) {
+	case 0:
+		log.Printf("credpool: conn %d: relay %s refused the permission toward the peer (403) — marked UNREACHABLE, and it was slot %d's last address: the credential is kept for a re-try, nothing to burn on a re-mint", connIdx, addr, slot)
+	default:
+		log.Printf("credpool: conn %d: relay %s refused the permission toward the peer (403) — marked UNREACHABLE, the credential in slot %d is kept and the next attempt takes %s", connIdx, addr, slot, strings.Join(rest, ", "))
 	}
 }
 

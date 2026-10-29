@@ -94,6 +94,9 @@ type csqttConfig struct {
 		Address  string `json:"address"`
 		Username string `json:"username"`
 		Password string `json:"password"`
+		// Addresses is the full relay list behind the credential, when the app
+		// knows it (optional — see the WB branch of the seed below).
+		Addresses []string `json:"addresses,omitempty"`
 	} `json:"seeded_turn"`
 	UseCookieAuth      bool                `json:"use_cookie_auth"`
 	UseWBAuth          bool                `json:"use_wb_auth"`
@@ -370,19 +373,34 @@ func (a *csqttPoolAdapter) creds(ctx context.Context, workerID int) (csqtt.Crede
 // refused is Credential.Failed: the relay's refusal becomes the pool's own
 // bookkeeping, exactly as Proxy's SRTP session does — a 486 marks the slot
 // saturated (its allocations are used up; the next Creds comes from another
-// slot or a fresh mint), a 401/403 invalidates it (the credential is dead).
-// A relay that never ANSWERED (a dial timeout, the retransmissions run out)
-// is told to the pool's relay health — the worker's next credential names
-// the next relay, and a relay is marked unreachable with evidence
-// (relayhealth.go). Anything else is the worker's to retry. 🚨
+// slot or a fresh mint), a 401 — or a 403 AT THE ALLOCATE — invalidates it
+// (the credential is dead). A relay that never ANSWERED (a dial timeout, the
+// retransmissions run out) is told to the pool's relay health — the worker's
+// next credential names the next relay, and a relay is marked unreachable with
+// evidence (relayhealth.go). Anything else is the worker's to retry. 🚨
 // Without this the pool never hears of the refusal and hands the same
 // exhausted credential back to the same worker on every retry — its slot
 // selection cannot act on what it is not told (the user's review,
 // 2026-09-06: two 486s, one mint, zero saturated slots).
+//
+// 🚫 The permission refusal is the fourth case, and it is NOT the credential's:
+// the relay GRANTED the Allocate — the credential authenticated — and then
+// answered 403 at CreatePermission toward the peer. The relay is marked, the
+// credential is kept, and the worker's next attempt takes the credential's next
+// address. That is the only way a WB credential gets through when one of its
+// relays will not carry it to the tunnel's peer (the field log, 2026-10-28
+// 18:45: every retry was answered 403 on the same .168, each one invalidated
+// the cred, the re-mint answered with the same address, and the tunnel never
+// came up). The branch runs before IsAuthError, which itself no longer reads
+// the permission stage as an auth failure.
 func (a *csqttPoolAdapter) refused(workerID, connIdx, slot int, creds *proxy.TURNCreds, addr string, attempt time.Time, err error) {
 	switch {
 	case proxy.IsRelayUnanswered(err):
 		a.pool.NoteRelayUnanswered(connIdx, slot, creds, addr, attempt)
+	case proxy.IsPermissionRefusal(err):
+		a.pool.NoteRelayRefusedPermission(connIdx, slot, creds, addr, attempt)
+		log.Printf("csqtt: worker %d: the relay %s GRANTED the allocation and refused the permission toward the peer (403) — the relay is marked, the credential on slot %d is kept",
+			workerID, addr, slot)
 	case proxy.IsQuotaError(err):
 		cd := a.pool.MarkSaturated(slot, creds)
 		log.Printf("csqtt: worker %d: TURN allocate quota error (486) on slot %d (cooldown %s) — the next credential comes from another slot",
@@ -501,6 +519,17 @@ func csqttStartImpl(proxyConfigJSON string) int32 {
 	if cfg.SeededTURN != nil && cfg.SeededTURN.Address != "" {
 		seed = &proxy.TURNCreds{Address: cfg.SeededTURN.Address, Username: cfg.SeededTURN.Username, Password: cfg.SeededTURN.Password,
 			Addresses: []string{cfg.SeededTURN.Address}}
+		if cfg.UseWBAuth {
+			// The app seeds ONE address, but WB's answer names a relay family
+			// and not every member carries traffic outward: 176.101.92.168:3478
+			// grants the Allocate and then refuses the CreatePermission (403,
+			// field log 2026-10-28). Restore the whole family here so the pool
+			// has somewhere to move instead of re-dialling the covered address
+			// until the tunnel gives up.
+			seed.Addresses = proxy.WBSeedAddresses(cfg.SeededTURN.Address, cfg.SeededTURN.Addresses)
+			seed.Address = seed.Addresses[0]
+			log.Printf("csqttStart: WB seed carries %d relay(s): %v", len(seed.Addresses), seed.Addresses)
+		}
 		log.Printf("csqttStart: using pre-fetched TURN creds (addr=%s)", seed.Address)
 	}
 

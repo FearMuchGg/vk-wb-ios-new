@@ -204,6 +204,11 @@ type ProxyConfig struct {
 		Address  string `json:"address"`
 		Username string `json:"username"`
 		Password string `json:"password"`
+		// Addresses is the full relay list behind the credential, when the app
+		// knows it. Optional: a build of the app that predates the field sends
+		// only address, and the WB path then completes the list itself (see
+		// proxy.WBSeedAddresses).
+		Addresses []string `json:"addresses,omitempty"`
 	} `json:"seeded_turn,omitempty"`
 
 	// ForceLegacyCaptcha, when true, makes GetVKCreds skip the captcha-free VK
@@ -387,6 +392,17 @@ func wgStartVKBootstrap(proxyConfigJSON *C.char) C.int32_t {
 			Username: pcfg.SeededTURN.Username,
 			Password: pcfg.SeededTURN.Password,
 			Address:  pcfg.SeededTURN.Address,
+		}
+		if pcfg.UseWBAuth {
+			// WB hands out a relay family, and not every member of it carries
+			// traffic outward: 176.101.92.168:3478 takes the Allocate and then
+			// refuses the CreatePermission (403, field log 2026-10-28). The app
+			// seeds a single address, so the whole family has to be restored
+			// here — otherwise the pool has nowhere to move after a refusal and
+			// re-dials the same address until the tunnel gives up.
+			seededTURN.Addresses = proxy.WBSeedAddresses(pcfg.SeededTURN.Address, pcfg.SeededTURN.Addresses)
+			seededTURN.Address = seededTURN.Addresses[0]
+			log.Printf("wgStartVKBootstrap: WB seed carries %d relay(s): %v", len(seededTURN.Addresses), seededTURN.Addresses)
 		}
 		log.Printf("wgStartVKBootstrap: using pre-fetched TURN creds (addr=%s)", seededTURN.Address)
 	}
@@ -1111,6 +1127,7 @@ func wgProbeWBCreds(sessionJSON *C.char, callee *C.char) *C.char {
 	case err == nil:
 		resp["status"] = "ok"
 		resp["turn_address"] = creds.Address
+		resp["turn_addresses"] = creds.Addresses
 		resp["turn_username"] = creds.Username
 		resp["turn_password"] = creds.Password
 	default:

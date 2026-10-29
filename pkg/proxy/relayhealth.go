@@ -137,6 +137,30 @@ func (h *relayHealth) markLocked(r *relayRecord, now time.Time) {
 	r.dead, r.deadSince, r.retries, r.retried = true, now, 0, time.Time{}
 }
 
+// refusedPermission records the relay's 403 at the PERMISSION stage — the
+// Allocate on addr was granted (the credential authenticated) and the relay
+// then refused to carry it to the peer. The relay ANSWERED, so this needs no
+// evidence: it is marked at once, and the credential's other addresses are
+// dialled instead of throwing the credential away (WB mode, 2026-10-28).
+//
+// An attempt begun before the last path change says nothing about this
+// network, like every other verdict here.
+func (h *relayHealth) refusedPermission(addr string, start time.Time) bool {
+	if addr == "" {
+		return false
+	}
+	now := h.now()
+	if !start.IsZero() && start.Before(h.pathChangedAt) {
+		return false
+	}
+	r := h.record(addr)
+	if r.dead {
+		return false // already marked: not a second verdict
+	}
+	h.markLocked(r, now)
+	return true
+}
+
 // answered records an answer from addr ("" for VK's API) to an attempt begun
 // at start (zero: now): the network works — the address is alive again, and
 // every other address unanswered since the previous answer is marked now. An
