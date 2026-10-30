@@ -163,17 +163,23 @@ jobs:
         # CreatePermission toward the tunnel's peer. The pool read that 403 as a
         # dead credential, invalidated the slot, minted again (a REAL missed
         # call), and got the same relay back — a 2→30 s loop with no tunnel. The
-        # fix keeps the credential, marks the relay and moves to its next
-        # address, and it is honestly easy to lose in a rebase: the strings
-        # below ARE the fix's log lines, so refuse to publish an ipa without
-        # them instead of shipping one that silently never connects.
+        # fix keeps the credential, marks the relay and moves on, and it is
+        # honestly easy to lose in a rebase: the strings below ARE the fix's log
+        # lines, so refuse to publish an ipa without them instead of shipping
+        # one that silently never connects.
+        #
+        # 2026-10-30: only 176.101.92.167:3478 was ever measured to carry
+        # traffic outward, so the relay list of a WB credential is now REDUCED
+        # to that family (wbRelayingOnly) at every entry point — the mint's own
+        # answer and a seed from the app alike. The reduction's log line is the
+        # marker for it.
         working-directory: VKTurnProxy
         run: |
           set -euo pipefail
           APP="build/sym/Release-iphoneos/VKTurnProxy.app"
           MARKERS=(
             "refused the permission toward the peer"
-            "the seeded credential names ONE relay"
+            "reduced to the relay family measured to carry traffic"
             "WB seed carries"
           )
           # Both Mach-O images carry the Go runtime (the app probes WB creds

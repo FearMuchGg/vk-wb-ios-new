@@ -4,9 +4,11 @@ package proxy
 // relays and NOT every member of the family carries traffic outward:
 // 176.101.92.168:3478 grants the Allocate on a perfectly good credential and
 // then answers 403 to the CreatePermission toward the tunnel's peer, while
-// 176.101.92.167:3478 relays. A credential is dialled address by address, so
-// the ORDER of the list decides whether a tunnel comes up at all, and the list
-// must never lose an address WB named. These tests pin both rules.
+// 176.101.92.167:3478 relays. A credential is dialled address by address, so a
+// list that still carries a non-relaying address only buys a 403 and a restart
+// backoff. The pool therefore dials the MEASURED relaying family and nothing
+// else: wbAddresses and WBSeedAddresses both reduce their answer to it. These
+// tests pin that rule, and the ordering helper it is built on.
 
 import (
 	"errors"
@@ -35,34 +37,39 @@ func TestOrderRelayingFirstInventsNothing(t *testing.T) {
 	}
 }
 
-func TestWBAddressesKeepsEveryAddressWBNamed(t *testing.T) {
+func TestWBAddressesReducesToTheRelayingRelay(t *testing.T) {
 	c := &wbcreds.Creds{
 		Address:   "176.101.92.168:3478",
 		Addresses: []string{"176.101.92.168:3478", "176.101.92.167:3478", "176.101.92.169:3478", ""},
 	}
-	want := []string{"176.101.92.167:3478", "176.101.92.168:3478", "176.101.92.169:3478"}
+	want := []string{"176.101.92.167:3478"}
 	if got := wbAddresses(c); !reflect.DeepEqual(got, want) {
-		t.Errorf("wbAddresses() = %v, want %v", got, want)
+		t.Errorf("wbAddresses() = %v, want %v — only a relay measured to carry traffic may be dialled", got, want)
+	}
+	// A WB family with no measured relay is still reduced to the family: it is
+	// the only one that works, and an empty answer would park every connection.
+	onlyRefused := &wbcreds.Creds{Address: "176.101.92.168:3478", Addresses: []string{"176.101.92.168:3478"}}
+	if got := wbAddresses(onlyRefused); !reflect.DeepEqual(got, want) {
+		t.Errorf("wbAddresses(no measured relay) = %v, want %v", got, want)
 	}
 	if got := wbAddresses(&wbcreds.Creds{}); got != nil {
 		t.Errorf("wbAddresses() with no address = %v, want nil so the caller's incomplete-credentials check still fires", got)
 	}
 }
 
-func TestWBSeedAddressesCarriesAFallbackForASingleAddressSeed(t *testing.T) {
+func TestWBSeedAddressesReducesToTheRelayingRelay(t *testing.T) {
 	// The app seeds ONE address — exactly the field case: the credential is
 	// good, that address is not, and without a second candidate the pool
 	// re-dials it until the tunnel gives up.
 	got := WBSeedAddresses("176.101.92.168:3478", nil)
-	want := []string{"176.101.92.167:3478", "176.101.92.168:3478"}
+	want := []string{"176.101.92.167:3478"}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("WBSeedAddresses(one address) = %v, want %v", got, want)
+		t.Errorf("WBSeedAddresses(one address) = %v, want %v — only a relay measured to carry traffic may be dialled", got, want)
 	}
 
-	// An app that already knows the family: deduplicated, relaying relay first,
-	// the answer's own order kept after it.
+	// An app that already knows the family: only the measured relay survives.
 	got = WBSeedAddresses("176.101.92.169:3478", []string{"176.101.92.168:3478", "176.101.92.167:3478"})
-	want = []string{"176.101.92.167:3478", "176.101.92.169:3478", "176.101.92.168:3478"}
+	want = []string{"176.101.92.167:3478"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("WBSeedAddresses(family) = %v, want %v", got, want)
 	}
@@ -75,7 +82,7 @@ func TestWBSeedAddressesCarriesAFallbackForASingleAddressSeed(t *testing.T) {
 	}
 }
 
-func TestExpandWBSeedWidensTheSeedOnlyInWBMode(t *testing.T) {
+func TestExpandWBSeedReducesTheSeedOnlyInWBMode(t *testing.T) {
 	was := wbAuthEnabled.Load()
 	defer wbAuthEnabled.Store(was)
 
@@ -88,17 +95,31 @@ func TestExpandWBSeedWidensTheSeedOnlyInWBMode(t *testing.T) {
 		t.Errorf("expandWBSeed() in VK mode = %v, want the seed untouched", vk.Addresses)
 	}
 
+	// WB mode, a single non-relaying address — the field case: the credential
+	// is good, that address is not, and without the reduction the pool
+	// re-dials it until the tunnel gives up.
 	wbAuthEnabled.Store(true)
 	seed := &TURNCreds{Username: "1793213153:151559540", Password: "p",
 		Address: "176.101.92.168:3478", Addresses: []string{"176.101.92.168:3478"}}
 	expandWBSeed(seed)
-	want := []string{"176.101.92.167:3478", "176.101.92.168:3478"}
+	want := []string{"176.101.92.167:3478"}
 	if !reflect.DeepEqual(seed.Addresses, want) || seed.Address != want[0] {
 		t.Errorf("expandWBSeed() in WB mode = %v (address %q), want %v (address %q)",
 			seed.Addresses, seed.Address, want, want[0])
 	}
 
-	// Idempotent: a seed a bridge already widened is left as it is.
+	// A seed that already carries several addresses is narrowed too: an
+	// address in the list that does not relay is what buys the 403.
+	wide := &TURNCreds{Username: "1793213153:151559540", Password: "p",
+		Address:   "176.101.92.169:3478",
+		Addresses: []string{"176.101.92.169:3478", "176.101.92.168:3478", "176.101.92.167:3478"}}
+	expandWBSeed(wide)
+	if !reflect.DeepEqual(wide.Addresses, want) || wide.Address != want[0] {
+		t.Errorf("expandWBSeed(multi-address seed) = %v (address %q), want %v (address %q)",
+			wide.Addresses, wide.Address, want, want[0])
+	}
+
+	// Idempotent: a seed already reduced is left as it is.
 	expandWBSeed(seed)
 	if !reflect.DeepEqual(seed.Addresses, want) {
 		t.Errorf("expandWBSeed() is not idempotent: %v", seed.Addresses)

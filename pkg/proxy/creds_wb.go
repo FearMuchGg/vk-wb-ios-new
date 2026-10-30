@@ -274,6 +274,26 @@ func orderRelayingFirst(addrs []string) []string {
 	return out
 }
 
+// wbRelayingOnly reduces a relay list to the relays MEASURED to carry traffic
+// outward, and to nothing else. WB's answer names a whole family, but only some
+// of its members will carry a packet to the tunnel's peer: the others grant the
+// Allocate and then answer 403 to the CreatePermission (field log 2026-10-28),
+// so dialling them burns a seat and a restart backoff for nothing. A list that
+// names none of the measured relays is reduced to that family anyway — it is the
+// only one that works, and an empty list would park every connection.
+func wbRelayingOnly(addrs []string) []string {
+	out := make([]string, 0, len(wbRelayingRelays))
+	for _, a := range orderRelayingFirst(addrs) {
+		if wbPreferredHost(a) {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return append(out, wbRelayingRelays...)
+	}
+	return dedupeAddrs(out)
+}
+
 // wbAddresses is the relay list of a WB mint: every turn: address the answer
 // named, deduplicated, with the mint's own Address in front. WB returns its
 // relays as ONE iceServer carrying several URLs, so a credential that is
@@ -281,8 +301,9 @@ func orderRelayingFirst(addrs []string) []string {
 // identity but will not carry it to the tunnel's peer) is still good on the
 // others; collapsing the answer to a single address, as this path used to,
 // turned such a refusal into "the credential is dead" and the pool threw the
-// whole set away (2026-10-28). A relay measured to relay outward leads the
-// list; the rest keep WB's own order.
+// whole set away (2026-10-28). The list is then reduced to the relays
+// measured to carry traffic (wbRelayingOnly): a credential is dialled on
+// that family alone.
 func wbAddresses(c *wbcreds.Creds) []string {
 	out := make([]string, 0, len(c.Addresses)+1)
 	seen := make(map[string]bool, len(c.Addresses)+1)
@@ -302,7 +323,9 @@ func wbAddresses(c *wbcreds.Creds) []string {
 		// "incomplete TURN credentials" check still fires.
 		return nil
 	}
-	return orderRelayingFirst(out)
+	// Only a relay measured to relay outward is worth dialling: every other
+	// address WB named is dropped, and an empty answer still gets the family.
+	return wbRelayingOnly(out)
 }
 
 // WBSeedAddresses builds the relay list for a credential the extension did NOT
@@ -317,9 +340,10 @@ func wbAddresses(c *wbcreds.Creds) []string {
 // permission had nothing else to try — the pool re-dialled the same address
 // until the tunnel gave up (field log 2026-10-28: slot 0 kept taking
 // 176.101.92.168:3478 and restarting from 2s to 30s). With the fallback the
-// same seat moves on to a relay known to relay outward. Appended, not
-// prepended: an address WB itself named is tried first, and the known relay is
-// the second candidate rather than a replacement.
+// same seat moves on to a relay known to relay outward. The seed's own
+// address is not treated as a candidate at all: the list is reduced to the
+// family measured to carry traffic (wbRelayingOnly), so a seed that names an
+// address which only passes the Allocate never gets dialled.
 func WBSeedAddresses(address string, extra []string) []string {
 	in := make([]string, 0, len(extra)+len(wbRelayingRelays)+1)
 	if address != "" {
@@ -331,30 +355,34 @@ func WBSeedAddresses(address string, extra []string) []string {
 		}
 	}
 	in = append(in, wbRelayingRelays...)
-	return orderRelayingFirst(dedupeAddrs(in))
+	// Whatever the seed names, only the measured relaying family survives.
+	return wbRelayingOnly(in)
 }
 
-// expandWBSeed widens a seeded credential's relay list where the seed arrives
-// on the wire rather than being built by the pool: EVERY entry point that takes
-// a seed from the app calls it (proxy.NewProxy for the legacy/DTLS/WRAP/
-// WRAP-S/WRAP-A/direct pool, NewCredPool for the csqtt one), so one rule covers
-// every transport. A no-op outside WB mode — mixing WB's relays into a VK
-// credential would only produce 401s — and a no-op when the seed already names
-// more than one relay.
+// expandWBSeed reduces a seeded credential's relay list to the relays measured
+// to carry traffic: EVERY entry point that takes a seed from the app calls it
+// (proxy.NewProxy for the legacy/DTLS/WRAP/WRAP-S/WRAP-A/direct pool,
+// NewCredPool for the csqtt one), so one rule covers every transport. A no-op
+// outside WB mode — mixing WB's relays into a VK credential would only produce
+// 401s — and the reduction is unconditional in WB mode: a seed that arrives
+// carrying several addresses, of which only one relays, is narrowed here too
+// rather than trusted, because a non-relaying address in the list is exactly
+// what turns a working credential into a 403 and a restart backoff.
 func expandWBSeed(creds *TURNCreds) {
 	if creds == nil || creds.Address == "" || !wbAuthEnabled.Load() {
 		return
 	}
-	if len(creds.Addresses) <= 1 {
-		one := creds.Address
-		creds.Addresses = WBSeedAddresses(creds.Address, creds.Addresses)
-		if len(creds.Addresses) > 1 {
-			log.Printf("wb: the seeded credential names ONE relay (%s) — WB's relaying relay family is added, so a refusal has somewhere to move: %v",
-				one, creds.Addresses)
+	in := make([]string, 0, len(creds.Addresses)+1)
+	in = append(in, creds.Address)
+	in = append(in, creds.Addresses...)
+	reduced := wbRelayingOnly(in)
+	if len(reduced) > 0 {
+		if len(in) != len(reduced) {
+			log.Printf("wb: the seeded credential names %v — reduced to the relay family measured to carry traffic: %v",
+				in, reduced)
 		}
-	}
-	if len(creds.Addresses) > 0 {
-		creds.Address = creds.Addresses[0]
+		creds.Addresses = reduced
+		creds.Address = reduced[0]
 	}
 }
 
