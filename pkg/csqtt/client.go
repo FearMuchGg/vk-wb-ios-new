@@ -1045,7 +1045,8 @@ type worker struct {
 func newWorker(c *Client, id int, cipher *Cipher) *worker {
 	return &worker{
 		c: c, id: id, cipher: cipher,
-		wireBuf: make([]byte, 0, 2048), frameBuf: make([]byte, 0, 2048),
+		wireBuf:   make([]byte, 0, 2048),
+		frameBuf:  make([]byte, 0, 2048),
 		fragReasm: NewFragmentReassembler(),
 		kick:      make(chan string, 1),
 		dead:      make(chan error, 1),
@@ -1582,14 +1583,11 @@ func (w *worker) readLoop(conn net.PacketConn, control chan<- []byte, readErr ch
 		if !IsRTP(wire) {
 			continue
 		}
-		// Check for 0xCF fragmentation
 		if pkt, ok := w.fragReasm.Push(wire); ok {
 			wire = pkt
 		} else if len(wire) > 0 && wire[0] == 0xCF {
-			// Incomplete fragment or invalid header, skip
 			continue
 		}
-		
 		plain, _, err := w.cipher.Unwrap(w.c.cfg.Mode, wire)
 		if err != nil {
 			continue
