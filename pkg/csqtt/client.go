@@ -1037,6 +1037,8 @@ type worker struct {
 	deadWrites atomic.Int64          // writes that found this worker's connection gone (stall.go)
 	dead       chan error            // a write found the connection gone: the serve loop ends the session with a failure (stall.go)
 
+	fragReasm *FragmentReassembler // reassembler for incoming 0xCF fragments
+
 	kick chan string // restart requests with a reason
 }
 
@@ -1044,8 +1046,9 @@ func newWorker(c *Client, id int, cipher *Cipher) *worker {
 	return &worker{
 		c: c, id: id, cipher: cipher,
 		wireBuf: make([]byte, 0, 2048), frameBuf: make([]byte, 0, 2048),
-		kick: make(chan string, 1),
-		dead: make(chan error, 1),
+		fragReasm: NewFragmentReassembler(),
+		kick:      make(chan string, 1),
+		dead:      make(chan error, 1),
 	}
 }
 
@@ -1537,21 +1540,24 @@ func (w *worker) send(plain []byte) error {
 // be there. ONE body for every writer: the bound, the stall's verdict, the
 // counters and the keepalive's clock are here and nowhere else.
 func (w *worker) writeLocked(plain []byte) error {
-	wire, err := w.wrapper.Wrap(w.wireBuf, plain)
-	if err != nil {
-		return err
-	}
-	bound := w.c.cfg.WriteStall
-	if err := w.relay.write(wire, w.c.cfg.Server, bound); err != nil {
-		switch {
-		case errors.Is(err, errWriteStalled):
-			w.stalled(bound)
-		case connGone(err) && !w.relay.closing.Load():
-			// The relay's own close fails a write under way with "closed":
-			// that is the close, not a dead connection found by this write.
-			w.deadWrite(err)
+	frags := Fragment(plain)
+	for _, frag := range frags {
+		wire, err := w.wrapper.Wrap(w.wireBuf, frag)
+		if err != nil {
+			return err
 		}
-		return err
+		bound := w.c.cfg.WriteStall
+		if err := w.relay.write(wire, w.c.cfg.Server, bound); err != nil {
+			switch {
+			case errors.Is(err, errWriteStalled):
+				w.stalled(bound)
+			case connGone(err) && !w.relay.closing.Load():
+				// The relay's own close fails a write under way with "closed":
+				// that is the close, not a dead connection found by this write.
+				w.deadWrite(err)
+			}
+			return err
+		}
 	}
 	w.tx.Add(1)
 	w.txBytes.Add(int64(len(plain)))
@@ -1576,6 +1582,14 @@ func (w *worker) readLoop(conn net.PacketConn, control chan<- []byte, readErr ch
 		if !IsRTP(wire) {
 			continue
 		}
+		// Check for 0xCF fragmentation
+		if pkt, ok := w.fragReasm.Push(wire); ok {
+			wire = pkt
+		} else if len(wire) > 0 && wire[0] == 0xCF {
+			// Incomplete fragment or invalid header, skip
+			continue
+		}
+		
 		plain, _, err := w.cipher.Unwrap(w.c.cfg.Mode, wire)
 		if err != nil {
 			continue
