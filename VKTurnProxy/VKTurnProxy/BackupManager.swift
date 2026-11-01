@@ -32,6 +32,7 @@
 // выполняется" on every connect of a re-signed build.
 
 import Foundation
+import CryptoKit
 
 enum BackupError: Error, LocalizedError {
     case noContainer
@@ -777,11 +778,63 @@ enum BackupManager {
     /// order: a legacy-form name containing `@` moves the split (`…#me@home`
     /// fails as "needs <host>:<port>") — the password's `#` was judged the
     /// likelier case.
+    /// Decrypts a CSQTT 2.5.0 encrypted link payload (AES-256-GCM, base64url no-padding).
+    /// Key derivation: SHA-256("csqtt-chiper-key") — matches the Android client and the
+    /// Rust server (web_panel.rs:347-349). Wire format: 12-byte IV || ciphertext || 16-byte GCM tag.
+    private static func decryptCsqttPayload(_ raw: String) -> String? {
+        let clean = raw.replacingOccurrences(of: "\n", with: "")
+                       .replacingOccurrences(of: "\r", with: "")
+                       .replacingOccurrences(of: " ", with: "")
+                       .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        // base64url → standard base64 with padding
+        var b64 = clean.replacingOccurrences(of: "-", with: "+")
+                       .replacingOccurrences(of: "_", with: "/")
+        let padNeeded = (4 - b64.count % 4) % 4
+        b64 += String(repeating: "=", count: padNeeded)
+        guard let data = Data(base64Encoded: b64), data.count >= 28 else { return nil }
+        let keyData = SHA256.hash(data: Data("csqtt-chiper-key".utf8))
+        let key = SymmetricKey(data: keyData)
+        let iv = data.prefix(12)
+        let ciphertextAndTag = data.dropFirst(12)
+        do {
+            let sealedBox = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv),
+                                                  ciphertext: ciphertextAndTag.dropLast(16),
+                                                  tag: ciphertextAndTag.suffix(16))
+            let decrypted = try AES.GCM.open(sealedBox, using: key)
+            return String(data: decrypted, encoding: .utf8)
+        } catch {
+            return nil
+        }
+    }
+
     static func parseCsqttLink(_ raw: String) throws -> ConnectionLink {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.lowercased().hasPrefix("csqtt://") else {
             throw BackupError.decodeFailed("схема URL — не csqtt://")
         }
+        // CSQTT 2.5.0 encrypted format: csqtt://<base64url(AES-GCM(plaintext))>
+        // Plaintext after decryption is "connect?v=2&host=...&peer=...&password=..."
+        // Try decryption first; if it yields a valid connect string, re-parse as v2.
+        let payload = String(trimmed.dropFirst("csqtt://".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !payload.contains("?"), !payload.contains("@") {
+            if let decrypted = decryptCsqttPayload(payload) {
+                let candidate: String
+                if decrypted.lowercased().hasPrefix("csqtt://connect?") {
+                    candidate = decrypted
+                } else if decrypted.lowercased().hasPrefix("connect?") {
+                    candidate = "csqtt://" + decrypted
+                } else if decrypted.lowercased().hasPrefix("csqtt://") {
+                    candidate = "csqtt://connect?" + String(decrypted.dropFirst("csqtt://".count))
+                } else {
+                    candidate = "csqtt://connect?" + decrypted
+                }
+                if candidate.contains("?") {
+                    return try parseCsqttLink(candidate)
+                }
+            }
+        }
+
         var host = "", port = "", password = "", firstHash = "", device = ""
         var fragment: String? = nil
         // The connect form is `csqtt://connect?…` — the `?` is part of the
